@@ -1,6 +1,7 @@
-// Tab helpers shared by pe-sidebar and pe-topbar: a tab's lead pane, its title, the status marks.
+// Tab helpers shared by pe-sidebar and pe-topbar (each keeps its own copy: a mod can't import another's
+// files, so keep the two identical): a tab's lead pane, title, icon, the finished-program marks.
 
-import { div, svg } from "gpui-kit";
+import { div, svg, image } from "gpui-kit";
 
 const ICONS = "mods/workspace-chrome";
 
@@ -41,6 +42,47 @@ export function unsudo(cmd) {
   }
   return w.slice(i).join(" ") || cmd;
 }
+
+// A tab's name as shown: its title without a leading sudo, and whether it was run with sudo.
+export function tabName(tab, lead) {
+  const full = tabTitle(tab, lead);
+  const sudo = !tab.named && /^sudo(\s|$)/.test(full);
+  return { full, sudo, name: sudo ? unsudo(full) : full };
+}
+
+// A program's icon from the app's program table: a one-color glyph or a picture.
+export function icon(p, size, color) {
+  if (!p?.icon) return null;
+  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
+}
+
+// A tab's icon: its program's, else a terminal glyph; red for a command run with sudo.
+export const tabIcon = (program, sudo, t) =>
+  icon(program, 15, sudo ? t.ansi1 : t.foreground) ?? svg(`${ICONS}/terminal.svg`).size(14).flex_none().text_color(sudo ? t.ansi1 : t.dim);
+
+// A program must have run this long in front of a shell before its ending marks a background tab.
+const MIN_RUN_MS = 3000;
+
+// Marks a tab "done" when a program that ran MIN_RUN_MS in front of a shell ended while the tab
+// wasn't shown, until it is. `state`: { ran: pane -> when a program (not a shell or agent) took
+// its foreground, finished: Set of tabs }. Agents have their own status.
+export function trackFinished(state, sp, ps) {
+  const now = Date.now();
+  const shown = new Set(sp.filter((s) => s.active).flatMap((s) => (s.tabs ?? []).filter((t) => t.active).map((t) => t.id)));
+  const ran = {};
+  for (const p of ps) {
+    if (!p.terminal) continue;
+    if (!(p.program?.shell || p.program?.agent)) ran[p.pane] = state.ran[p.pane] ?? now;
+    else if (state.ran[p.pane] && now - state.ran[p.pane] >= MIN_RUN_MS && !shown.has(p.tab)) state.finished.add(p.tab);
+  }
+  for (const id of shown) state.finished.delete(id);
+  const tabs = new Set(sp.flatMap((s) => (s.tabs ?? []).map((t) => t.id)));
+  for (const id of state.finished) if (!tabs.has(id)) state.finished.delete(id);
+  state.ran = ran;
+}
+
+// What a tab's mark shows: "done" for a finished program on an otherwise idle tab, else its status.
+export const tabMark = (state, tab) => (state.finished.has(tab.id) && (!tab.status || tab.status === "idle") ? "done" : tab.status);
 
 // Herdr's status marks: a spinner while working, "!" when blocked, a dot when done, a ring when idle.
 export function status(t, s) {

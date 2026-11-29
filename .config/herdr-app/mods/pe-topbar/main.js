@@ -1,42 +1,22 @@
 // Bar above the panes, as the Terminals layout has: tabs of the shown space, new tab, Changes toggle.
 // It exists only while the sidebar is hidden (it sizes itself to 0 otherwise), leaving room for the macOS traffic lights and shows the space picker.
-// Tab titles, icons and marks come from pe-sidebar/tabs.js, as in the sidebar.
+// Tab titles, icons and marks come from tabs.js (a copy of pe-sidebar's: keep the two identical).
 // Dragging it moves the window.
 
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, focused, run, theme, window, layout, settings, openOverlay } from "herdr";
 
-import { leadPanes, tabTitle, unsudo, status } from "./tabs.js";
+import { leadPanes, tabName, tabIcon, tabMark, trackFinished, status } from "./tabs.js";
 
 const ICONS = "mods/workspace-chrome";
-// A program must have run this long before its ending marks a background tab (as in pe-sidebar).
-const MIN_RUN_MS = 3000;
 
 const find = (n, id) => n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean) ?? null;
 const stop = (_e, cx) => cx.stop_propagation();
 
 export default class Topbar extends View {
   init() {
-    this.ran = {}; // pane -> when a program (not a shell or agent) took its foreground
-    this.finished = new Set(); // tabs where a program ended while the tab wasn't shown, until it is
-  }
-
-  // As pe-sidebar: a program that ran MIN_RUN_MS in front of a shell and ended while its tab
-  // wasn't shown marks the tab "done" until it is shown.
-  trackFinished(sp, ps) {
-    const now = Date.now();
-    const shown = new Set(sp.filter((s) => s.active).flatMap((s) => (s.tabs ?? []).filter((t) => t.active).map((t) => t.id)));
-    const ran = {};
-    for (const p of ps) {
-      if (!p.terminal) continue;
-      const running = !(p.program?.shell || p.program?.agent);
-      if (running) ran[p.pane] = this.ran[p.pane] ?? now;
-      else if (this.ran[p.pane] && now - this.ran[p.pane] >= MIN_RUN_MS && !shown.has(p.tab)) this.finished.add(p.tab);
-    }
-    for (const id of shown) this.finished.delete(id);
-    for (const id of [...this.finished]) if (!sp.some((s) => (s.tabs ?? []).some((t) => t.id === id))) this.finished.delete(id);
-    this.ran = ran;
+    this.track = { ran: {}, finished: new Set() }; // see trackFinished (tabs.js)
   }
 
   render() {
@@ -50,7 +30,7 @@ export default class Topbar extends View {
     if (bar && bar.size?.px !== want) run("layout.resize", { id: "topbar", px: want });
     const all = panes();
     const sp = spaces();
-    this.trackFinished(sp, all);
+    trackFinished(this.track, sp, all);
     if (!sidebar?.hidden) return div();
     const space = sp.find((s) => s.active);
     const leads = leadPanes(all);
@@ -67,13 +47,8 @@ export default class Topbar extends View {
 
     const tab = (c) => {
       const lead = leads.get(c.id);
-      const full = tabTitle(c, lead);
-      const sudo = !c.named && /^sudo(\s|$)/.test(full);
-      const name = sudo ? unsudo(full) : full;
-      const g = lead?.program;
-      const pic = g?.icon
-        ? (g.tint ? svg(g.icon).size(15).flex_none().text_color(sudo ? t.ansi1 : t.foreground) : image(g.icon).w(15).h(15).flex_none())
-        : svg(`${ICONS}/terminal.svg`).size(14).flex_none().text_color(sudo ? t.ansi1 : t.dim);
+      const { full, sudo, name } = tabName(c, lead);
+      const pic = tabIcon(lead?.program, sudo, t);
       const idle = !c.active && (!c.status || c.status === "idle");
       return h_flex().id(`pt-${c.id}`).flex_shrink(1).min_w(0).max_w(240).h(28).pl(6).pr(8).gap(8).items_center().rounded(6).text_size(12.5)
         .bg(c.active ? t.selected : t.canvas)
@@ -91,7 +66,7 @@ export default class Topbar extends View {
         })
         .child(h_flex().w(16).flex_none().justify_center().child(pic))
         .child(div().id(`pt-title-${c.id}`).min_w(0).truncate().text_color(idle ? t.muted : t.foreground).tooltip(full).child(name))
-        .child(status(t, this.finished.has(c.id) && (!c.status || c.status === "idle") ? "done" : c.status));
+        .child(status(t, tabMark(this.track, c)));
     };
 
     // pt(8) mirrors the 8 px padding the panes have below the bar, so the row looks centered.

@@ -1,5 +1,5 @@
 {
   "name": "local-mods",
   "owner": { "name": "emineo" },
-  "plugins": [{ "name": "pe-usage-tap", "source": "./pe-usage-tap", "description": "Writes plan limits, context fill, model, effort and subagent usage to the pe-herdr state files." }]
+  "plugins": [{ "name": "pe-usage-tap", "source": "./pe-usage-tap", "description": "Writes plan limits, context fill, model, effort and subagent usage as labels on the Herdr terminal it runs in (`hc label`)." }]
 }

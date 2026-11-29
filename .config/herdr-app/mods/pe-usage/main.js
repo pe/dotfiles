@@ -5,7 +5,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, checking, terminals } from "herdr";
+import { theme, terminals } from "herdr";
 
 // "3d 12h", "2h 15m" or "40m".
 function until(ms) {
@@ -14,31 +14,21 @@ function until(ms) {
   return d ? `${d}d ${h % 24}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
 }
 
+// The newest limits any terminal carries as the `pe_limits` label, or null.
+function newestLimits() {
+  let best = null;
+  for (const k of terminals()) {
+    let l = null;
+    try { l = JSON.parse(k.labels?.pe_limits ?? "null"); } catch {}
+    if (l && typeof l.at === "number" && (!best || l.at > best.at)) best = l;
+  }
+  return best;
+}
+
 export default class Usage extends View {
-  init(_props, cx) {
-    this.limits = null;
-    if (checking()) return;
-    this.readLabels(cx);
-    cx.timer.every(2000, (cx) => this.readLabels(cx));
-  }
-
-  // The newest limits any terminal carries as the `pe_limits` label.
-  readLabels(cx) {
-    let best = null;
-    for (const k of terminals()) {
-      let l = null;
-      try { l = JSON.parse(k.labels?.pe_limits ?? "null"); } catch {}
-      if (l && typeof l.at === "number" && (!best || l.at > best.at)) best = l;
-    }
-    if (!best) return;
-    const text = JSON.stringify(best);
-    if (text === this.labelText) return;
-    this.labelText = text;
-    this.limits = { five_hour: best.five_hour, seven_day: best.seven_day };
-    cx.notify();
-  }
-
+  // render runs again whenever Herdr's terminals change, so there is nothing to poll.
   render() {
+    const limits = newestLimits();
     const t = theme();
     const tone = (n) => (n >= 90 ? t.blocked : n >= 75 ? t.ansi3 : t.foreground);
     const part = (id, label, w) => {
@@ -53,9 +43,9 @@ export default class Usage extends View {
     return h_flex().id("pe-usage").size_full().bg(t.chrome).border_t(1).border_color(t.border).px(16).gap(14).items_center()
       .text_size(12)
       .child(div().id("u-icon").flex_none().tooltip("Claude plan usage").child(image("icons/claude.svg").w(16).h(16)))
-      .when(!this.limits, (el) => el.child(div().flex_1().truncate().text_color(t.dim).child("Waiting for Claude Code")))
-      .when(Boolean(this.limits), (el) => el
-        .child(part("u-5h", "5h", this.limits.five_hour))
-        .child(part("u-wk", "Week", this.limits.seven_day)));
+      .when(!limits, (el) => el.child(div().flex_1().truncate().text_color(t.dim).child("Waiting for Claude Code")))
+      .when(Boolean(limits), (el) => el
+        .child(part("u-5h", "5h", limits.five_hour))
+        .child(part("u-wk", "Week", limits.seven_day)));
   }
 }

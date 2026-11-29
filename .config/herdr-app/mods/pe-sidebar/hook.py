@@ -36,7 +36,7 @@ def hc(*args):
 
 # The terminal's labels, as `hc get` reports them.
 def labels_of(term):
-    r = hc("get", term, "--json")
+    r = hc("get", term)
     try:
         labels = json.loads(r.stdout)["labels"]
         return labels if isinstance(labels, dict) else {}
@@ -52,10 +52,10 @@ def load(labels):
         return None
 
 
-# Sets the terminal's `pe_work` label (None removes it) and removes the labels in `drop`.
-def publish(term, st, drop=()):
+# Sets the terminal's `pe_work` label (None removes it).
+def publish(term, st):
     value = json.dumps(st, separators=(",", ":")) if st is not None else ""
-    hc("label", term, f"pe_work={value}", *[f"{k}=" for k in drop])
+    hc("label", term, f"pe_work={value}")
 
 
 # An id as Claude Code gives it, if it can go into a path.
@@ -190,23 +190,19 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         labels = labels_of(term)
         st = load(labels)
-        drop = ()
         if name == "SessionEnd":
             if st and st.get("session") == session:
                 publish(term, None)
             return
         if name == "SessionStart":
             if not (st and st.get("session") == session and s.get("source") == "compact"):
-                # What the pe-usage-tap mod kept of an earlier session goes.
-                if labels.get("pe_session") not in (None, session):
-                    drop = ("pe_session", "pe_ctx", "pe_model", "pe_effort", "pe_agents")
                 st = fresh(session)
         else:
             # A session the hooks didn't see begin (started before them), or another one in this terminal.
             if not st or st.get("session") != session:
                 st = fresh(session)
             event(st, s, name, now)
-        publish(term, st, drop)
+        publish(term, st)
 
 
 if __name__ == "__main__":

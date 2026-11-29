@@ -5,15 +5,14 @@ import type { Register } from 'claude-code'
 let effort: string | undefined
 const labelled = new Map<string, string>()
 
+// When the limits last changed: readers take the newest `at` across terminals. It moves only
+// with the limits, so an unchanged value is the same label and `setLabels` skips it.
+let limitsKey = ''
+let limitsAt = 0
+
 type Measure = {
   context: { percent?: number }
   rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[]
-}
-
-// The status line's display name: "claude-sonnet-5-5" -> "Sonnet 5.5".
-function displayName(id: string) {
-  const name = id.replace(/\[.*\]$/, '').replace(/^claude-/, '').replace(/^([a-z]+)-(\d+)-(\d+)$/, '$1 $2.$3')
-  return name.charAt(0).toUpperCase() + name.slice(1)
 }
 
 async function setLabels($: any, term: string, values: Record<string, string | null>) {
@@ -29,8 +28,7 @@ async function setLabels($: any, term: string, values: Record<string, string | n
 
 // The terminal Herdr runs this session in; none outside Herdr.
 async function terminal($: any) {
-  const term = (await $.env.get('HC_TERMINAL_ID')) ?? ''
-  return /^[A-Za-z0-9_.-]+$/.test(term) ? term : null
+  return (await $.env.get('HC_TERMINAL_ID')) || null
 }
 
 async function writeMain($: any, e: Measure) {
@@ -40,15 +38,23 @@ async function writeMain($: any, e: Measure) {
     const w = e.rateLimits.find((r) => r.kind === kind)
     return w ? { used_percentage: w.percentUsed, resets_at: w.resetsAt ? Date.parse(w.resetsAt) / 1000 : null } : null
   }
+  let pe_limits: string | undefined
+  if (e.rateLimits.length) {
+    const limits = { five_hour: window('five_hour'), seven_day: window('seven_day') }
+    const key = JSON.stringify(limits)
+    if (key !== limitsKey) {
+      limitsKey = key
+      limitsAt = await $.clock.now()
+    }
+    pe_limits = JSON.stringify({ ...limits, at: limitsAt })
+  }
   await setLabels($, term, {
     pe_session: await $.session.id(),
     pe_ctx: e.context.percent === undefined ? null : String(e.context.percent),
-    pe_model: displayName(await $.session.model()),
+    pe_model: await $.session.model(), // the raw id: the sidebar names it
     pe_effort: effort ?? null,
     // The account's limits on every terminal; a reader takes the newest `at`.
-    ...(e.rateLimits.length
-      ? { pe_limits: JSON.stringify({ five_hour: window('five_hour'), seven_day: window('seven_day'), at: await $.clock.now() }) }
-      : {}),
+    ...(pe_limits ? { pe_limits } : {}),
   })
 }
 
@@ -70,26 +76,27 @@ async function writeAgents($: any) {
   await setLabels($, term, { pe_agents: Object.keys(out).length ? JSON.stringify(out) : null })
 }
 
+// Subagent usage changes as steps run, so refresh it from the step and measure events,
+// at most every few seconds, instead of on a timer.
+const AGENTS_REFRESH_MS = 5000
+let agentsAt = 0
+async function refreshAgents($: any) {
+  const now = await $.clock.now()
+  if (now - agentsAt < AGENTS_REFRESH_MS) return
+  agentsAt = now
+  await writeAgents($).catch(() => {})
+}
+
 export const register: Register = (on) => {
   on('session.measure', async ($, e, next) => {
     await writeMain($, e).catch(() => {})
+    void refreshAgents($).catch(() => {})
     return next(e)
   })
 
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined && typeof e.effort === 'string') effort = e.effort
+    void refreshAgents($).catch(() => {})
     return yield* next(e)
-  })
-
-  // A new session in the terminal must not show what this one left.
-  on('session.end', async ($, e, next) => {
-    const term = await terminal($)
-    if (term) await setLabels($, term, { pe_session: null, pe_ctx: null, pe_model: null, pe_effort: null, pe_agents: null }).catch(() => {})
-    return next(e)
-  })
-
-  on('session.start', async ($, e, next) => {
-    $.clock.every(5000, () => void writeAgents($).catch(() => {}))
-    return next(e)
   })
 }

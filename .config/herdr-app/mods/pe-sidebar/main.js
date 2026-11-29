@@ -1,16 +1,16 @@
 // Spaces with their tabs under them, agents and terminals alike. Under each tab, its
 // sub-agents (`hc run`) and what a Claude Code there runs beside its turn: subagents,
-// background commands, scheduled prompts (hook.py's files); on the tab, a line for its agent
+// background commands, scheduled prompts (hook.py's labels); on the tab, a line for its agent
 // (model, effort unless medium, context used); on the space, a line of its folder's git
 // (branch, and status as starship's). Sets the window's title to "Herdr · space · session". Click to
 // show, right-click for its menu, drag a space to reorder. Worktree spaces sit under their
 // main checkout's; folding a main space folds them in too.
 
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking } from "herdr";
 
-import { clean, leadPanes, tabTitle, unsudo, status } from "./tabs.js";
+import { clean, leadPanes, tabTitle, tabName, tabIcon, icon, tabMark, trackFinished, status } from "./tabs.js";
 
 const ICONS = "mods/workspace-chrome";
 
@@ -50,12 +50,32 @@ function workRows(w, now, agents) {
   return { subagents, tasks };
 }
 
+// What each terminal running a Claude Code has going on, as its labels say (pe_work from hook.py,
+// the rest from the pe-usage-tap mod): { context, model, effort, subagents, tasks }.
+function workOf(ps, all, now) {
+  const labels = Object.fromEntries(all.map((k) => [k.address, k.labels ?? {}]));
+  const out = {};
+  for (const p of ps) {
+    if (!p.terminal || p.program?.key !== "claude") continue;
+    const L = labels[p.terminal] ?? {};
+    const w = parseJson(L.pe_work);
+    // Labels left by an earlier session of this terminal are not used.
+    const fromLabels = Boolean(L.pe_session) && (!w?.session || w.session === L.pe_session);
+    const used = fromLabels && L.pe_ctx ? Number(L.pe_ctx) : null;
+    if (!w && !fromLabels) continue;
+    out[p.terminal] = {
+      context: typeof used === "number" ? Math.round(used) : null,
+      model: (fromLabels && L.pe_model) || null,
+      effort: (fromLabels && L.pe_effort) || null,
+      ...workRows(w, now, fromLabels ? parseJson(L.pe_agents) : null),
+    };
+  }
+  return out;
+}
+
 const parseJson = (text) => {
   try { return JSON.parse(text ?? "null"); } catch { return null; }
 };
-
-// The terminal labels the pe-usage-tap mod keeps, which the sidebar redraws on.
-const LABELS = ["pe_session", "pe_ctx", "pe_model", "pe_effort", "pe_agents", "pe_work"];
 
 // Places looked at together (two git runs each).
 const AT_ONCE = 6;
@@ -104,7 +124,7 @@ function statusMarks(n) {
   ].filter(Boolean).join("");
 }
 
-// A model's id, as a subagent reports it, named as an agent's is: "claude-opus-4-7[1m]" -> "Opus 4.7 1M".
+// A model's id, as the labels and subagents report it, named for show: "claude-opus-4-7[1m]" -> "Opus 4.7 1M".
 const shortId = (m) => {
   const size = /\[(\d+[mk])\]$/i.exec(m)?.[1];
   const name = m.replace(/\[.*\]$/, "").replace(/^claude-/, "").replace(/^([a-z]+)-(\d+)-(\d+)$/, "$1 $2.$3");
@@ -113,9 +133,6 @@ const shortId = (m) => {
 
 // 31971 -> "32k".
 const kilo = (n) => `${Math.round(n / 1000)}k`;
-
-// "Opus 4.7 (1M context)" -> "Opus 4.7 1M".
-const shortModel = (m) => m.replace(/\s*\((\d+[MK]) context\)/i, " $1").replace(/\s*\(.*\)$/, "");
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -163,15 +180,6 @@ function duration(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-// The agent's icon from the app's program table: a one-color glyph or a picture.
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
-}
-
-// A program must have run this long before its ending marks a background tab.
-const MIN_RUN_MS = 3000;
-
 // Tab rows start under the space's name: past its avatar and the gap.
 const TAB_INDENT = 27;
 
@@ -181,28 +189,25 @@ export default class Sidebar extends View {
     this.checked = {}; // where() -> when it was last looked at
     this.pending = new Set(); // where()s to look at next
     this.busy = {}; // pane -> an agent working or a program in front of its shell
-    this.ran = {}; // pane -> when a program (not a shell or agent) took its foreground
-    this.finished = new Set(); // tabs where a program ended while the tab wasn't shown, until it is
+    this.track = { ran: {}, finished: new Set() }; // see trackFinished (tabs.js)
     this.at = {}; // space -> its where() at the last look
     this.watching = new Map(); // local repos' pending folder watches
-    // Spaces made while this runs wait (at most a moment) for their git, so a
-    // worktree appears under its repo instead of jumping there.
+    // Spaces made while this runs wait for their git, so a worktree appears under its repo
+    // instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
-    this.born = {};
     this.pressed = null;
     this.over = null;
     this.hovered = null;
     this.scroll = ScrollHandle.new(); // the list's position: the shown tab is brought into view through it
     this.activeAt = -1; // the shown tab's place among the list's children, -1 when not drawn
-    this.work = {}; // terminal -> { context, model, effort, subagents, tasks }, as read from the state folder
     this.viewers = {}; // subagent id or task id -> the terminal showing it live
     // Folded spaces and folded sub-agent trees, by space id / terminal address.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
     if (checking()) return;
-    // Refresh only when the refs could have changed (see `due`).
-    cx.timer.every(250, (cx) => this.checkNew(cx));
-    // What runs out by itself (a monitor's time, a wakeup), and rows' ages, move on without a change.
-    cx.timer.every(30000, (cx) => { if (Object.keys(this.work).length) { this.refreshWork(cx); cx.notify(); } });
+    // The only clock: what runs out by itself (a monitor's time, a wakeup), rows' ages and the
+    // git fallback (see `due`) move on without a change in Herdr's data. Everything else
+    // follows render, which Herdr reruns when spaces, panes or terminals change.
+    cx.timer.every(30000, (cx) => cx.notify());
   }
 
   async close() {
@@ -210,52 +215,9 @@ export default class Sidebar extends View {
     for (const t of Object.values(this.viewers)) run("terminal.kill", { terminal: t });
   }
 
-  // The state of each terminal running a Claude Code; the window redraws if it changed.
-  refreshWork(cx) {
-    if (this.reading) {
-      this.again = true;
-      return;
-    }
-    this.reading = true;
-    cx.spawn(async (cx) => {
-      try {
-        const now = Date.now();
-        const next = {};
-        const labels = Object.fromEntries(terminals().map((k) => [k.address, k.labels ?? {}]));
-        await Promise.all(panes().filter((p) => p.terminal && p.program?.key === "claude").map((p) => p.terminal).map(async (t) => {
-          const L = labels[t] ?? {};
-          const w = parseJson(L.pe_work);
-          // Labels left by an earlier session of this terminal are not used.
-          const fromLabels = Boolean(L.pe_session) && (!w?.session || w.session === L.pe_session);
-          const c = fromLabels ? { used: L.pe_ctx ? Number(L.pe_ctx) : null, model: L.pe_model || null, effort: L.pe_effort || null } : null;
-          const a = fromLabels ? parseJson(L.pe_agents) : null;
-          if (!w && !c) return;
-          next[t] = {
-            context: typeof c?.used === "number" ? Math.round(c.used) : null,
-            model: c?.model ?? null,
-            effort: c?.effort ?? null,
-            ...workRows(w, now, a),
-          };
-        }));
-        const text = JSON.stringify(next);
-        if (text !== this.workText) {
-          this.workText = text;
-          this.work = next;
-          this.prune();
-          cx.notify();
-        }
-      } catch {}
-      this.reading = false;
-      if (this.again) {
-        this.again = false;
-        this.refreshWork(cx);
-      }
-    });
-  }
-
   // Live views of what no longer runs stop.
-  prune() {
-    const running = new Set(Object.values(this.work).flatMap((w) => [...w.subagents.map((x) => `subagent-${x.id}`), ...w.tasks.map((x) => `${x.kind}-${x.id}`)]));
+  prune(work) {
+    const running = new Set(Object.values(work).flatMap((w) => [...w.subagents.map((x) => `subagent-${x.id}`), ...w.tasks.map((x) => `${x.kind}-${x.id}`)]));
     for (const [key, t] of Object.entries(this.viewers)) {
       if (running.has(key)) continue;
       run("terminal.kill", { terminal: t });
@@ -285,6 +247,7 @@ export default class Sidebar extends View {
   workRow(t, x, lines, nested) {
     const kind = WORK[x.kind];
     const now = Date.now();
+    const indent = 8 + TAB_INDENT + (nested ? 22 : 0);
     const right = x.kind === "cron" ? x.schedule : x.kind === "wakeup" ? `in ${duration(x.at * 1000 - now)}` : duration(now - x.start * 1000);
     const live = x.kind === "subagent" ? (x.file ? ["python3", "-I", `${appHome()}/mods/pe-sidebar/view.py`, x.file] : null)
       : x.output ? ["sh", "-c", 'printf "\\033]0;%s\\007" "$2"; exec tail -n +1 -F "$1"', "sh", x.output, x.desc] : null;
@@ -292,7 +255,7 @@ export default class Sidebar extends View {
       .id(`work-${x.kind}-${x.id}`)
       .h(24)
       .flex_none()
-      .pl(8 + TAB_INDENT + (nested ? 22 : 0) + 6)
+      .pl(indent + 6)
       .pr(8)
       .items_center()
       .rounded(8)
@@ -312,7 +275,7 @@ export default class Sidebar extends View {
     // Tooltip, hover and click sit on the wrapper, so they cover both lines.
     return open(v_flex().id(`work-box-${x.kind}-${x.id}`).flex_none().rounded(8).tooltip(tip))
       .child(row)
-      .child(h_flex().h(15).mb(2).pl(8 + TAB_INDENT + (nested ? 22 : 0) + 6).pr(8).items_center().text_size(11).text_color(t.dim).overflow_hidden()
+      .child(h_flex().h(15).mb(2).pl(indent + 6).pr(8).items_center().text_size(11).text_color(t.dim).overflow_hidden()
         .children(lines.map((l) => div().w(9).h(15).mr(4).flex_none()
           .when(l === "├" || l === "│", (el) => el.border_l(1.5).border_color(t.input))))
         .child(div().w(20).flex_none())
@@ -330,50 +293,12 @@ export default class Sidebar extends View {
     cx.notify();
   }
 
-  checkNew(cx) {
-    const now = Date.now();
-    const sp = spaces();
-    for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
-    const ps = panes();
-    const due = this.due(now, sp, ps);
-    // A Claude Code started or gone: read its state.
-    const claude = ps.filter((p) => p.terminal && p.program?.key === "claude").map((p) => p.terminal).sort().join();
-    if (claude !== this.claude) {
-      this.claude = claude;
-      this.refreshWork(cx);
-    }
-    // The labels of a Claude Code changed: read its state.
-    const labels = terminals().map((k) => `${k.address}:${LABELS.map((n) => k.labels?.[n] ?? "").join("|")}`).join("\n");
-    if (labels !== this.labels) {
-      this.labels = labels;
-      this.refreshWork(cx);
-    }
+  // What changed since the last render: finished programs, and git places to look at again.
+  sync(sp, ps, cx) {
+    trackFinished(this.track, sp, ps);
+    if (checking()) return;
+    const due = this.due(Date.now(), sp, ps);
     if (due.size) this.refreshGit(due, cx);
-    if (this.trackFinished(sp, ps) || sp.some((s) => !this.shown.has(s.id))) cx.notify();
-  }
-
-  // A program that ran at least MIN_RUN_MS in front of a shell and ended while its tab
-  // wasn't shown marks the tab "done" until it is shown. Agents have their own status.
-  // True when the marks changed.
-  trackFinished(sp, ps) {
-    const now = Date.now();
-    const shown = new Set(sp.filter((s) => s.active).flatMap((s) => (s.tabs ?? []).filter((t) => t.active).map((t) => t.id)));
-    const before = this.finished.size;
-    const ran = {};
-    let changed = false;
-    for (const p of ps) {
-      if (!p.terminal) continue;
-      const running = !(p.program?.shell || p.program?.agent);
-      if (running) ran[p.pane] = this.ran[p.pane] ?? now;
-      else if (this.ran[p.pane] && now - this.ran[p.pane] >= MIN_RUN_MS && !shown.has(p.tab) && !this.finished.has(p.tab)) {
-        this.finished.add(p.tab);
-        changed = true;
-      }
-    }
-    for (const id of shown) if (this.finished.delete(id)) changed = true;
-    for (const id of [...this.finished]) if (!sp.some((s) => (s.tabs ?? []).some((t) => t.id === id))) this.finished.delete(id);
-    this.ran = ran;
-    return changed || this.finished.size !== before;
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -493,7 +418,8 @@ export default class Sidebar extends View {
 
   // Spaces in order, each worktree space moved under its main checkout's.
   ordered(sp, ps) {
-    const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
+    // Its git is known (a place without one is never looked at, so it needn't wait).
+    const ready = (w) => this.shown.has(w.id) || !where(w, ps) || where(w, ps) in this.git;
     for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
     const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
@@ -666,13 +592,13 @@ export default class Sidebar extends View {
       const on = w.active && tab.active;
       const tabPanes = byPane.get(tab.id) ?? [];
       const work = tabPanes.flatMap((p) => {
-        const w = this.work[p.terminal];
+        const w = ctx.work[p.terminal];
         return w ? [...w.subagents.map((x) => ({ ...x, kind: "subagent" })), ...w.tasks] : [];
       });
       const kids = lead ? tree(all, lead.terminal, [], work.length > 0) : [];
       const count = kids.length + work.length;
       // How full its context window is: yellow from 50%, red from 80%.
-      const info = this.work[lead?.terminal];
+      const info = ctx.work[lead?.terminal];
       const used = info?.context;
       const effort = info?.effort && info.effort !== "medium" ? info.effort : null;
       const agentLine = Boolean(info?.model || effort || used != null);
@@ -685,11 +611,8 @@ export default class Sidebar extends View {
         if (!w.active) run("space.select", { id: w.id });
         if (!tab.active) run("tab.select", { id: tab.id });
       };
-      const full = tabTitle(tab, lead);
       // A command run with sudo: shown without it, and its icon red.
-      const sudo = !tab.named && /^sudo(\s|$)/.test(full);
-      const name = sudo ? unsudo(full) : full;
-      const pic = icon(lead?.program, 15, sudo ? t.ansi1 : t.foreground);
+      const { full, sudo, name } = tabName(tab, lead);
       const hot = this.hovered === tab.id;
       const idle = !on && (!tab.status || tab.status === "idle");
       if (on && !showing) this.activeAt = ctx.index;
@@ -709,19 +632,18 @@ export default class Sidebar extends View {
           run("pane.focus", { pane: lead.pane });
         })
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: w.id } } }))
-        .child(h_flex().h(28).pl(8 + TAB_INDENT + (nested ? 22 : 0)).pr(8).gap(8).items_center()
-          .child(h_flex().w(16).flex_none().justify_center().when(Boolean(pic), (el) => el.child(pic))
-            .when(!pic, (el) => el.child(svg(`${ICONS}/terminal.svg`).size(14).text_color(sudo ? t.ansi1 : t.dim))))
+        .child(h_flex().h(28).pl(indent).pr(8).gap(8).items_center()
+          .child(h_flex().w(16).flex_none().justify_center().child(tabIcon(lead?.program, sudo, t)))
           .child(div().id(`tab-title-${tab.id}`).flex_1().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).tooltip(full).child(name))
           .when(count > 0 && (hot || !open), (el) => el.child(this.control(t, `fold-${tab.id}`,
             h_flex().gap(3).items_center().child(svg(`${ICONS}/chevron-${open ? "down" : "right"}.svg`).size(11)).when(!open, (el) => el.child(String(count))),
             (cx) => this.fold(foldKey, cx))))
-          .child(status(t, this.finished.has(tab.id) && (!tab.status || tab.status === "idle") ? "done" : tab.status)))
+          .child(status(t, tabMark(this.track, tab))))
         // Under the name: its agent (model, effort unless medium, context).
         .when(agentLine, (el) => el.pb(4))
         .when(agentLine, (el) => el.child(
           h_flex().h(17).pl(indent + 24).pr(8).gap(6).items_center().text_size(11).text_color(t.dim).overflow_hidden()
-            .when(Boolean(info?.model), (m) => m.child(div().flex_none().child(shortModel(info.model))))
+            .when(Boolean(info?.model), (m) => m.child(div().flex_none().child(shortId(info.model))))
             .when(Boolean(effort), (m) => m.child(div().flex_none().text_color(t.muted).child(effort)))
             .when(used != null, (m) => m.child(div().id(`ctx-${tab.id}`).flex_none()
               .when(used >= 50, (c) => c.text_color(used >= 80 ? t.ansi1 : t.ansi3)).tooltip("Context used").child(`${used}%`)))));
@@ -736,7 +658,7 @@ export default class Sidebar extends View {
           .id(`sub-${k.address}`)
           .h(26)
           .flex_none()
-          .pl(8 + TAB_INDENT + (nested ? 22 : 0) + 6)
+          .pl(indent + 6)
           .pr(8)
           .items_center()
           .rounded(8)
@@ -774,10 +696,11 @@ export default class Sidebar extends View {
     }
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const sp = spaces();
     const ps = panes();
+    this.sync(sp, ps, cx);
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const ids = new Set(sp.map((p) => p.id));
     const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
@@ -794,10 +717,13 @@ export default class Sidebar extends View {
     this.windowTitle(sp, leads);
     const rows = this.ordered(sp, ps);
     const all = terminals();
+    const work = workOf(ps, all, Date.now());
+    this.prune(work);
     const byPane = new Map();
     for (const p of ps) if (p.terminal) (byPane.get(p.tab) ?? byPane.set(p.tab, []).get(p.tab)).push(p);
     const ctx = {
       leads,
+      work,
       byPane,
       paneOf: new Map(ps.filter((p) => p.terminal).map((p) => [p.terminal, p.pane])),
       listed: new Map(agents().map((a) => [a.address, a.status])),
