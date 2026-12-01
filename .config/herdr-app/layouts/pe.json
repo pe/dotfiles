@@ -13,7 +13,6 @@
       "type": "column",
       "size": { "px": 268 },
       "min": 190,
-      "max": 480,
       "resizable": false,
       "children": [
         {
@@ -77,7 +76,6 @@
       "hidden": true,
       "size": { "px": 368 },
       "min": 280,
-      "max": 900,
       "padding": 8,
       "children": [
         {
