@@ -32,14 +32,14 @@ const FALLBACK = 60000;
 
 // A terminal's work as rows to show now: its subagents (as hook.py keeps them) and its
 // background tasks, minus what has run out by itself (a monitor's time, a wakeup, a one-off cron).
-function workRows(w, now, agents) {
+function workRows(w, now, agents, ended) {
   const sec = now / 1000;
   const subagents = Object.entries(w?.subagents ?? {})
     .map(([id, x]) => ({ id, desc: x.desc || x.type || "Subagent", start: x.start, file: x.file, ...agents?.[id] }))
     .sort((a, b) => a.start - b.start);
   const tasks = [
     ...Object.entries(w?.tasks ?? {})
-      .filter(([, x]) => x.kind !== "monitor" || !x.until || x.until > sec)
+      .filter(([id, x]) => !ended?.has(id) && (x.kind !== "monitor" || !x.until || x.until > sec))
       .map(([id, x]) => ({ kind: x.kind, id, desc: x.desc, start: x.start, output: x.output })),
     // A recurring cron lasts 7 days; a one-off until its time.
     ...Object.entries(w?.crons ?? {})
@@ -52,7 +52,7 @@ function workRows(w, now, agents) {
 
 // What each terminal running a Claude Code has going on, as its labels say (pe_work from hook.py,
 // the rest from the pe-usage-tap mod): { context, model, effort, subagents, tasks }.
-function workOf(ps, all, now) {
+function workOf(ps, all, now, ended) {
   const labels = Object.fromEntries(all.map((k) => [k.address, k.labels ?? {}]));
   const out = {};
   for (const p of ps) {
@@ -67,7 +67,7 @@ function workOf(ps, all, now) {
       context: typeof used === "number" ? Math.round(used) : null,
       model: (fromLabels && L.pe_model) || null,
       effort: (fromLabels && L.pe_effort) || null,
-      ...workRows(w, now, fromLabels ? parseJson(L.pe_agents) : null),
+      ...workRows(w, now, fromLabels ? parseJson(L.pe_agents) : null, ended),
     };
   }
   return out;
@@ -201,18 +201,31 @@ export default class Sidebar extends View {
     this.scroll = ScrollHandle.new(); // the list's position: the shown tab is brought into view through it
     this.activeAt = -1; // the shown tab's place among the list's children, -1 when not drawn
     this.viewers = {}; // subagent id or task id -> the terminal showing it live
+    this.ended = new Set(); // command ids whose output says they exited: hook.py only learns that at the next Stop
+    this.work = {};
     // Folded spaces and folded sub-agent trees, by space id / terminal address.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
     if (checking()) return;
     // The only clock: what runs out by itself (a monitor's time, a wakeup), rows' ages and the
     // git fallback (see `due`) move on without a change in Herdr's data. Everything else
     // follows render, which Herdr reruns when spaces, panes or terminals change.
-    cx.timer.every(30000, (cx) => cx.notify());
+    cx.timer.every(30000, async (cx) => {
+      await this.reapEnded().catch(() => {});
+      cx.notify();
+    });
   }
 
   async close() {
     setWindowTitle(null);
     for (const t of Object.values(this.viewers)) run("terminal.kill", { terminal: t });
+  }
+
+  // A command's output ends in "[exited with code N]" once it is done. A long turn has no Stop for
+  // hook.py to drop it at, so its row is hidden here.
+  async reapEnded() {
+    const open = Object.values(this.work).flatMap((w) => w.tasks).filter((x) => x.kind === "shell" && x.output && !this.ended.has(x.id));
+    const tails = await Promise.all(open.map((x) => exec("tail", ["-c", "200", x.output]).catch(() => null)));
+    open.forEach((x, i) => { if (/\[exited with code \d+\]\s*$/.test(tails[i]?.stdout ?? "")) this.ended.add(x.id); });
   }
 
   // Live views of what no longer runs stop.
@@ -717,7 +730,8 @@ export default class Sidebar extends View {
     this.windowTitle(sp, leads);
     const rows = this.ordered(sp, ps);
     const all = terminals();
-    const work = workOf(ps, all, Date.now());
+    const work = workOf(ps, all, Date.now(), this.ended);
+    this.work = work;
     this.prune(work);
     const byPane = new Map();
     for (const p of ps) if (p.terminal) (byPane.get(p.tab) ?? byPane.set(p.tab, []).get(p.tab)).push(p);
