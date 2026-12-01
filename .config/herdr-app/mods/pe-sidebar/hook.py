@@ -19,7 +19,7 @@ PostToolUse with "matcher": "Monitor|CronCreate|CronDelete|ScheduleWakeup|TaskSt
 (most are not; see settings.json).
 Python 3, standard library only."""
 
-import fcntl, json, os, re, shutil, subprocess, sys, tempfile, time
+import fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, time
 
 
 def fresh(session):
@@ -82,10 +82,15 @@ def subagent_desc(file):
         return None
 
 
-# A background command's output: Claude Code's tasks folder, beside the session's scratchpad.
+# A background command's output: Claude Code's tasks folder. After a resume the payload names the
+# new session's folder, the file sits in the original's: so every session folder is searched.
 def output_of(s, task):
     pad = s.get("scratchpad_dir")
-    return os.path.join(os.path.dirname(pad), "tasks", f"{task}.output") if isinstance(pad, str) and pad else None
+    if not isinstance(pad, str) or not pad:
+        return None
+    sessions = os.path.dirname(os.path.dirname(pad))
+    hit = glob.glob(os.path.join(glob.escape(sessions), "*", "tasks", f"{task}.output"))
+    return hit[0] if hit else os.path.join(os.path.dirname(pad), "tasks", f"{task}.output")
 
 
 # The tasks Claude Code lists as running (Stop and SubagentStop carry them).
@@ -102,6 +107,8 @@ def sync(st, s, now):
     for t in tasks:
         if t.get("type") in ("shell", "monitor") and t["id"] not in st["tasks"]:
             st["tasks"][t["id"]] = {"kind": t["type"], "desc": first_line(t.get("description") or t.get("command")) or "Background task", "start": now, "output": output_of(s, t["id"])}
+        elif t["id"] in st["tasks"]:
+            st["tasks"][t["id"]]["output"] = output_of(s, t["id"]) or st["tasks"][t["id"]].get("output")
         if t.get("type") == "subagent":
             # One the hooks didn't see start (the session began before them) is listed here.
             sub = st["subagents"].setdefault(t["id"], {"type": t.get("agent_type"), "desc": None, "start": now, "file": subagent_file(s, t["id"]), "waiting": False}) if plain(t["id"]) else None
