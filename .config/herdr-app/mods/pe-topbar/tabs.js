@@ -58,7 +58,7 @@ export function icon(p, size, color) {
 
 // A tab's icon: its program's, else a terminal glyph; red for a command run with sudo.
 export const tabIcon = (program, sudo, t) =>
-  icon(program, 15, sudo ? t.ansi1 : t.foreground) ?? svg(`${ICONS}/terminal.svg`).size(14).flex_none().text_color(sudo ? t.ansi1 : t.dim);
+  icon(program, 14, sudo ? t.ansi1 : t.muted) ?? svg(`${ICONS}/terminal.svg`).size(14).flex_none().text_color(sudo ? t.ansi1 : t.dim);
 
 // A program must have run this long in front of a shell before its ending marks a background tab.
 const MIN_RUN_MS = 3000;
