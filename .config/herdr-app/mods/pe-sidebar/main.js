@@ -509,7 +509,7 @@ export default class Sidebar extends View {
     const marks = g?.st ? statusMarks(g.st) : "";
     const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks));
     const header = h_flex().h(30).gap(9).items_center()
-      .when(tree, (el) => el.child(svg(`${ICONS}/branch.svg`).size(13).flex_none().text_color(t.dim)))
+      .when(tree, (el) => el.child(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim)))
       .when(!tree, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
       .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_medium().text_color(t.foreground).child(w.name))
       .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
@@ -577,7 +577,7 @@ export default class Sidebar extends View {
         h_flex().h(17).pl(tree ? 22 : 27).gap(8).items_center().text_size(11).text_color(t.dim)
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
             .when(!detached, (b) => b
-              .child(h_flex().w(16).flex_none().justify_center().child(svg(g.linked ? "mods/pe-sidebar/worktree.svg" : `${ICONS}/branch.svg`).size(11).flex_none()))
+              .child(h_flex().w(16).flex_none().justify_center().child(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
               .child(div().min_w(0).truncate().child(g.branch))))
           .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))));
   }
