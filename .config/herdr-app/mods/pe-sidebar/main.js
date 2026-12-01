@@ -10,6 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking } from "herdr";
 
+import { scanLiberty } from "./liberty.js";
 import { clean, leadPanes, tabTitle, tabName, tabIcon, icon, tabMark, trackFinished, status } from "./tabs.js";
 
 const ICONS = "mods/workspace-chrome";
@@ -180,8 +181,21 @@ function duration(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-// Tab rows start under the space's name: past its avatar and the gap.
-const TAB_INDENT = 27;
+// Where things start, in px from the sidebar's edge. A space row has PAD at its sides; its branch and port lines are
+// indented LINE_PAD, past the 18px avatar and a 9px gap, so they start under its name at NAME_X. A worktree's icon sits
+// at TREE_X, under the tab icons above it; its lines are indented TREE_LINE_PAD, past a 16px icon cell and the same gap,
+// so they start under its name at TREE_NAME_X. Tabs start TAB_GAP left of the branch line they hang from.
+const PAD = 8;
+const LINE_PAD = 27;
+const NAME_X = PAD + LINE_PAD;
+const TREE_X = 27;
+const TREE_LINE_PAD = 25;
+const TREE_NAME_X = TREE_X + TREE_LINE_PAD;
+const TAB_GAP = 8;
+const tabX = (nested) => (nested ? TREE_NAME_X : NAME_X) - TAB_GAP;
+// The 16px cell an icon sits in, and a space's second and third lines (branch, ports): indented, dim, small.
+const iconCell = (icon) => h_flex().w(16).flex_none().justify_center().child(icon);
+const infoRow = (t, tree) => h_flex().h(17).pl(tree ? TREE_LINE_PAD : LINE_PAD).gap(8).items_center().text_size(11).text_color(t.dim);
 
 export default class Sidebar extends View {
   init(_props, cx) {
@@ -195,8 +209,8 @@ export default class Sidebar extends View {
     // Spaces made while this runs wait for their git, so a worktree appears under its repo
     // instead of jumping there.
     this.shown = new Set(spaces().map((s) => s.id));
-    this.pressed = null;
-    this.over = null;
+    this.drag = null; // a space being dragged: { id, moved }, from the press on its header to the release anywhere
+    this.zone = null; // the drop zone the pointer is on during a drag (see dropZone)
     this.hovered = null;
     this.scroll = ScrollHandle.new(); // the list's position: the shown tab is brought into view through it
     this.activeAt = -1; // the shown tab's place among the list's children, -1 when not drawn
@@ -205,13 +219,32 @@ export default class Sidebar extends View {
     this.work = {};
     // Folded spaces and folded sub-agent trees, by space id / terminal address.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
+    this.liberty = {}; // space -> the SPA of its checkout's running Liberty (liberty.js)
     if (checking()) return;
+    this.scanLiberty(cx);
+    cx.timer.every(4000, (cx) => window()?.active && this.scanLiberty(cx));
     // The only clock: what runs out by itself (a monitor's time, a wakeup), rows' ages and the
     // git fallback (see `due`) move on without a change in Herdr's data. Everything else
     // follows render, which Herdr reruns when spaces, panes or terminals change.
     cx.timer.every(30000, async (cx) => {
       await this.reapEnded().catch(() => {});
       cx.notify();
+    });
+  }
+
+  // The Liberty of each space's checkout, if one is running.
+  scanLiberty(cx) {
+    if (this.scanning) return;
+    this.scanning = true;
+    cx.spawn(async (cx) => {
+      try {
+        const ps = panes();
+        const next = await scanLiberty(spaces().filter((s) => !s.machine).map((s) => ({ id: s.id, folder: where(s, ps) })));
+        if (JSON.stringify(next) !== JSON.stringify(this.liberty)) { this.liberty = next; cx.notify(); }
+      } catch (e) {
+        console.warn(`pe-sidebar: Liberty scan failed: ${e}`);
+      }
+      this.scanning = false;
     });
   }
 
@@ -260,7 +293,7 @@ export default class Sidebar extends View {
   workRow(t, x, lines, nested) {
     const kind = WORK[x.kind];
     const now = Date.now();
-    const indent = 8 + TAB_INDENT + (nested ? 22 : 0);
+    const indent = tabX(nested);
     const right = x.kind === "cron" ? x.schedule : x.kind === "wakeup" ? `in ${duration(x.at * 1000 - now)}` : duration(now - x.start * 1000);
     const live = x.kind === "subagent" ? (x.file ? ["python3", "-I", `${appHome()}/mods/pe-sidebar/view.py`, x.file] : null)
       : x.output ? ["sh", "-c", 'printf "\\033]0;%s\\007" "$2"; exec tail -n +1 -F "$1"', "sh", x.output, x.desc] : null;
@@ -497,19 +530,59 @@ export default class Sidebar extends View {
     };
   }
 
+  // Where a dragged space would end up (1 = first) if dropped before space `key` ("end": last), or null when that
+  // changes nothing.
+  dropTarget(key) {
+    const from = this.drag?.id;
+    const ids = spaces().map((s) => s.id);
+    const f = ids.indexOf(from);
+    const k = key === "end" ? ids.length : ids.indexOf(key);
+    if (f < 0 || k < 0) return null;
+    const pos = f < k ? k : k + 1;
+    return pos === f + 1 ? null : pos;
+  }
+
+  // The place between two spaces where a dragged one can be dropped: before space `key`, or "end" after the last.
+  // `gap`: its height; `line`: where its line sits in it; `rest`: whether the line shows when nothing is dragged
+  // (the separator between spaces). The line turns into the accent bar while the pointer is on the zone.
+  dropZone(t, key, { gap, line, rest }) {
+    const hot = this.drag !== null && this.zone === key && this.dropTarget(key) !== null;
+    const enter = (cx) => {
+      if (!this.drag || this.zone === key) return;
+      this.drag.moved = true;
+      this.zone = key;
+      cx.notify();
+    };
+    return div().id(`drop-${key}`).relative().flex_none().h(gap)
+      .on_hover((on, cx) => {
+        if (on) return enter(cx);
+        if (this.zone === key) { this.zone = null; cx.notify(); }
+      })
+      .on_mouse_move((_e, cx) => enter(cx))
+      .on_mouse_up("left", (_e, cx) => {
+        const to = this.drag ? this.dropTarget(key) : null;
+        const id = this.drag?.id;
+        this.drag = null;
+        this.zone = null;
+        if (to !== null) run("space.move", { id, index: to });
+        cx.notify();
+      })
+      .when(rest || hot, (el) => el.child(div().absolute().left(8).right(8).top(line).h(hot ? 2 : 1).bg(hot ? t.accent : t.input)));
+  }
+
   // `away`: the heading of a checkout with no space of its own; it only folds its tabs.
-  spaceRow({ w, i, g, tree, trees, away }, t, sp) {
-    const fromIndex = this.pressed === null ? -1 : sp.findIndex((s) => s.id === this.pressed);
+  spaceRow({ w, i, g, tree, trees, away }, t) {
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const folded = this.folded.has(w.id);
+    const servers = away || folded ? [] : this.liberty[w.id] ?? [];
     const hot = this.hovered === w.id;
     // A detached HEAD has no branch to name: its line is only the status, and only when there is one.
     const detached = g?.branch === "(detached)";
     const marks = g?.st ? statusMarks(g.st) : "";
     const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks));
     const header = h_flex().h(30).gap(9).items_center()
-      .when(tree, (el) => el.child(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim)))
+      .when(tree, (el) => el.child(iconCell(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim))))
       .when(!tree, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
       .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_medium().text_color(t.foreground).child(w.name))
       .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
@@ -525,61 +598,46 @@ export default class Sidebar extends View {
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(8)
+      .px(PAD)
       .mt(i === 0 ? 0 : 4)
       .flex_none()
       .rounded(8)
       .hover((s) => s.bg(t.hover))
-      .on_hover(this.hover(w.id))
-      .when(!away && this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
-      .when(!away && this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
-        div().absolute().left(0).right(0).h(2).bg(t.accent)
-          .when(fromIndex < i, (line) => line.bottom(0))
-          .when(fromIndex > i, (line) => line.top(0)),
-      ))
-      .on_mouse_down("left", () => {
-        if (away) return;
-        this.pressed = w.id;
-        this.over = w.id;
+      .on_hover((on, cx) => {
+        this.hover(w.id)(on, cx);
+        if (!on && this.drag?.id === w.id) this.drag.moved = true; // the pointer left the pressed header: dragging
       })
-      .on_mouse_move((_e, cx) => {
-        if (!away && this.pressed !== null && this.over !== w.id) {
-          this.over = w.id;
-          cx.notify();
-        }
-      })
-      .on_mouse_up("left", (_e, cx) => {
-        if (away) {
-          cx.stop_propagation();
-          this.fold(w.id, cx);
-          return;
-        }
-        const from = this.pressed;
-        const over = this.over;
-        this.pressed = null;
-        this.over = null;
-        if (from !== null && over === w.id && from !== w.id) {
-          const index = spaces().findIndex((s) => s.id === w.id);
-          if (index !== -1) run("space.move", { id: from, index: index + 1 });
-        } else if (from === w.id) {
-          if (w.active) this.fold(w.id, cx);
-          else run("space.select", { id: w.id });
-        }
-        cx.notify();
+      .when(!away && this.drag?.id === w.id && this.drag.moved, (el) => el.opacity(0.5))
+      // A press on a space header may start a drag; a click is a press and release on it. The drop is the zones'.
+      .on_mouse_down("left", () => { if (!away) this.drag = { id: w.id, moved: false }; })
+      .on_click((_e, cx) => {
+        if (away || w.active) this.fold(w.id, cx);
+        else run("space.select", { id: w.id });
       })
       .on_mouse_down("right", () => away
         ? openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { folder: g.top, machine: w.machine, action: "open" } })
         : openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } }))
-      .when(tree, (el) => el.pl(22))
+      // A worktree's icon sits under the tab icons above it.
+      .when(tree, (el) => el.pl(TREE_X))
       .child(header)
       // Under the name: its git (branch, status on the right), aligned with the name.
-      .when(gitLine, (el) => el.pb(4).child(
-        h_flex().h(17).pl(tree ? 22 : 27).gap(8).items_center().text_size(11).text_color(t.dim)
+      .when(gitLine || servers.length > 0, (el) => el.pb(4))
+      .when(gitLine, (el) => el.child(
+        infoRow(t, tree)
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
             .when(!detached, (b) => b
-              .child(h_flex().w(16).flex_none().justify_center().child(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
+              .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
               .child(div().min_w(0).truncate().child(g.branch))))
-          .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))));
+          .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))))
+      // One line per running Liberty of this checkout: its port; click opens the SPA.
+      .when(servers.length > 0, (el) => el.child(
+        v_flex().children(servers.map((p) => infoRow(t, tree).id(`liberty-${w.id}-${p.port}`)
+          .tooltip(`Open ${p.url}`)
+          .cursor_pointer()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(p.url); })
+          .child(iconCell(svg("mods/pe-sidebar/globe.svg").size(11).flex_none()))
+          .child(div().min_w(0).truncate().child(String(p.port)))))));
   }
 
   // A space's own tabs, then one heading per other checkout its agents work in now.
@@ -591,7 +649,7 @@ export default class Sidebar extends View {
       const g = mine[0].away;
       ctx.index += 1;
       const key = `away-${r.w.id}-${top}`;
-      out.push(this.spaceRow({ w: { id: key, name: base(top), active: false, status: null, machine: r.w.machine }, i: 1, g, tree: true, trees: 0, away: true }, t, []));
+      out.push(this.spaceRow({ w: { id: key, name: base(top), active: false, status: null, machine: r.w.machine }, i: 1, g, tree: true, trees: 0, away: true }, t));
       if (!this.folded.has(key)) out.push(...this.tabRows(true, t, ctx, mine));
     }
     return out;
@@ -615,7 +673,7 @@ export default class Sidebar extends View {
       const used = info?.context;
       const effort = info?.effort && info.effort !== "medium" ? info.effort : null;
       const agentLine = Boolean(info?.model || effort || used != null);
-      const indent = 8 + TAB_INDENT + (nested ? 22 : 0); // under the tab's icon; the name starts 24 further
+      const indent = tabX(nested); // under the tab's icon; the name starts 24 further
       const foldKey = `kids-${lead?.terminal}`;
       const open = !this.folded.has(foldKey);
       const showing = on && lead && f?.pane === lead.pane ? f.shown : null;
@@ -646,7 +704,7 @@ export default class Sidebar extends View {
         })
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: w.id } } }))
         .child(h_flex().h(28).pl(indent).pr(8).gap(8).items_center()
-          .child(h_flex().w(16).flex_none().justify_center().child(tabIcon(lead?.program, sudo, t)))
+          .child(iconCell(tabIcon(lead?.program, sudo, t)))
           .child(div().id(`tab-title-${tab.id}`).flex_1().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).tooltip(full).child(name))
           .when(count > 0 && (hot || !open), (el) => el.child(this.control(t, `fold-${tab.id}`,
             h_flex().gap(3).items_center().child(svg(`${ICONS}/chevron-${open ? "down" : "right"}.svg`).size(11)).when(!open, (el) => el.child(String(count))),
@@ -763,10 +821,18 @@ export default class Sidebar extends View {
         (entries.get(into.w.id) ?? entries.set(into.w.id, []).get(into.w.id)).push({ tab, owner: r.w, away });
       }
     }
-    const list = rows.filter((r) => !hidden(r)).flatMap((r) => {
-      ctx.index += 1;
+    const visible = rows.filter((r) => !hidden(r));
+    const first = visible.find((r) => !r.tree);
+    const list = visible.flatMap((r) => {
+      // Above each space, a drop zone: its line (in the tree lines' color) separates it from the one before, and the first
+      // has only a small gap. Above each worktree, a shorter, centred line, which is no drop zone: worktrees stay under
+      // their main space.
+      const divider = r.tree ? div().id(`space-line-${r.w.id}`).flex_none().h(1).mx(56).mt(8).mb(4).bg(t.input)
+        : this.dropZone(t, r.w.id, r === first ? { gap: 6, line: 2, rest: false } : { gap: 13, line: 8, rest: true });
+      ctx.index += 2; // the divider and the space row: the scroll-into-view index counts every child of the list
       const trees = foldedRepos.has(r.g?.repo) && !r.tree ? rows.filter((k) => hidden(k) && k.g.repo === r.g.repo).length : 0;
-      return [this.spaceRow({ ...r, trees }, t, sp), ...(this.folded.has(r.w.id) ? [] : this.groupedTabs(r, t, ctx, entries.get(r.w.id) ?? []))];
+      const tabs = this.folded.has(r.w.id) ? [] : this.groupedTabs(r, t, ctx, entries.get(r.w.id) ?? []);
+      return [divider, this.spaceRow({ ...r, trees }, t), ...tabs];
     });
     setAgentOrder(ctx.order);
     // Bring the shown tab into view when it, or its place in the list, changes.
@@ -777,7 +843,12 @@ export default class Sidebar extends View {
     }
     return v_flex().id("pe-list").size_full().min_h(0).bg(t.chrome).text_size(13).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
       .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
-      .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
-      .children(list);
+      // Wherever a drag is released (over a terminal, outside the window), it is over: a moment later, so a zone's own
+      // release handler, which acts on it, runs first whatever order the two are called in.
+      .on_window_mouse_up("left", (_e, cx) => {
+        const drag = this.drag;
+        if (drag) cx.timer.after(150, (cx) => { if (this.drag === drag) { this.drag = null; this.zone = null; cx.notify(); } });
+      })
+      .children([...list, this.dropZone(t, "end", { gap: 13, line: 4, rest: false })]);
   }
 }
