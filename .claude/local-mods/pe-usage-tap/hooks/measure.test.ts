@@ -20,7 +20,6 @@ function fake($: any, on: any, opts: { term?: string; now?: () => number; agents
   on('env.get', (_: any, e: any) => ({ value: e.name === 'HC_TERMINAL_ID' ? term : '/h' }))
   on('clock.now', () => ({ value: opts.now?.() ?? 1000 }) as any)
   on('session.id', () => ({ value: 's1' }) as any)
-  on('session.model', () => ({ value: 'claude-sonnet-5-5' }) as any)
   on('agent.list', () => ({ value: opts.agents?.() ?? [] }) as any)
   on('session.measure', (_: any, e: any) => ({ changed: e.changed }))
   return { runs, withLabel: (prefix: string) => runs.filter((r) => r.some((a) => a.startsWith(prefix))) }
@@ -34,7 +33,7 @@ test('session.measure sets the terminal labels', async ($, on) => {
 
   await measure($, [limit(24)])
   await settle()
-  expect(runs).toEqual([['hc', 'label', 't1', 'pe_session=s1', 'pe_ctx=9', 'pe_model=claude-sonnet-5-5', 'pe_effort=', limitsLabel(24, 1000)]])
+  expect(runs).toEqual([['hc', 'label', 't1', 'pe_session=s1', 'pe_ctx=9', 'pe_effort=', limitsLabel(24, 1000)]])
 
   // Nothing changed: no second call.
   await measure($)
@@ -58,13 +57,13 @@ test('session.measure refreshes subagent usage, at most every 5s', async ($, on)
   let tokens = 50
   const { withLabel } = fake($, on, {
     now: () => now,
-    agents: () => [{ id: 'a1', model: 'claude-haiku-5-5', tokenCount: tokens, contextWindowSize: 200 }],
+    agents: () => [{ id: 'a1', tokenCount: tokens, contextWindowSize: 200 }],
   })
 
   await measure($)
   await settle()
   expect(withLabel('pe_agents=').length).toBe(1)
-  expect(withLabel('pe_agents=')[0]!.join(' ')).toContain('"a1":{"model":"claude-haiku-5-5","effort":null,"used":25,"tokens":50,"size":200}')
+  expect(withLabel('pe_agents=')[0]!.join(' ')).toContain('"a1":{"effort":null,"used":25,"tokens":50,"size":200}')
 
   // Within 5s: no refresh, even though usage changed.
   now += 1000

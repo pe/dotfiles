@@ -66,7 +66,6 @@ function workOf(ps, all, now, ended) {
     if (!w && !fromLabels) continue;
     out[p.terminal] = {
       context: typeof used === "number" ? Math.round(used) : null,
-      model: (fromLabels && L.pe_model) || null,
       effort: (fromLabels && L.pe_effort) || null,
       ...workRows(w, now, fromLabels ? parseJson(L.pe_agents) : null, ended),
     };
@@ -125,15 +124,15 @@ function statusMarks(n) {
   ].filter(Boolean).join("");
 }
 
-// A model's id, as the labels and subagents report it, named for show: "claude-opus-4-7[1m]" -> "Opus 4.7 1M".
-const shortId = (m) => {
-  const size = /\[(\d+[mk])\]$/i.exec(m)?.[1];
-  const name = m.replace(/\[.*\]$/, "").replace(/^claude-/, "").replace(/^([a-z]+)-(\d+)-(\d+)$/, "$1 $2.$3");
-  return name.replace(/^./, (c) => c.toUpperCase()) + (size ? ` ${size.toUpperCase()}` : "");
-};
-
 // 31971 -> "32k".
 const kilo = (n) => `${Math.round(n / 1000)}k`;
+
+// A row's effort (unless medium) and context used, small and dim; context turns yellow from 50%, red from 80%.
+const usageChips = (t, id, effort, used, tip, ml = 0) => [
+  effort && div().flex_none().ml(ml).text_size(11).text_color(t.muted).child(effort),
+  used != null && div().id(id).flex_none().ml(ml).text_size(11).text_color(used >= 80 ? t.ansi1 : used >= 50 ? t.ansi3 : t.dim)
+    .tooltip(tip).child(`${used}%`),
+].filter(Boolean);
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -271,20 +270,20 @@ export default class Sidebar extends View {
     }
   }
 
-  // A live view (a subagent's transcript, a command's output) in a peek over the tab;
-  // one terminal per `key`, so a second click shows the same one.
+  // A live view (a subagent's transcript, a command's output) shown in the focused pane, like a
+  // subagent under its tab; one terminal per `key`, so a second click shows the same one.
   view(key, argv, cx) {
     cx.spawn(async (cx) => {
       const open = this.viewers[key];
-      if (open && terminals().some((k) => k.address === open && k.state === "live")) return run("terminal.peek", { terminal: open });
+      if (open && terminals().some((k) => k.address === open && k.state === "live")) return run("terminal.show", { terminal: open });
       const r = await hc(["run", "--bg", "--json", "--label", "pe=view", "--", ...argv]).catch(() => null);
       let t = null;
       try { t = JSON.parse(r?.stdout ?? "").address; } catch {}
       if (!t) return;
       this.viewers[key] = t;
-      // A moment for the window to know the new terminal, else the peek is empty.
+      // A moment for the window to know the new terminal, else the view is empty.
       await cx.sleep(500);
-      run("terminal.peek", { terminal: t });
+      run("terminal.show", { terminal: t });
     });
   }
 
@@ -297,6 +296,8 @@ export default class Sidebar extends View {
     const right = x.kind === "cron" ? x.schedule : x.kind === "wakeup" ? `in ${duration(x.at * 1000 - now)}` : duration(now - x.start * 1000);
     const live = x.kind === "subagent" ? (x.file ? ["python3", "-I", `${appHome()}/mods/pe-sidebar/view.py`, x.file] : null)
       : x.output ? ["sh", "-c", 'printf "\\033]0;%s\\007" "$2"; exec tail -n +1 -F "$1"', "sh", x.output, x.desc] : null;
+    const effort = x.effort && x.effort !== "medium" ? x.effort : null;
+    const used = x.used == null ? null : Math.round(x.used);
     const row = h_flex()
       .id(`work-${x.kind}-${x.id}`)
       .h(24)
@@ -311,26 +312,12 @@ export default class Sidebar extends View {
         .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6))))
       .child(svg(kind.icon).size(13).mr(7).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(x.desc.split("\n")[0]))
+      .children(usageChips(t, `sub-ctx-${x.id}`, effort, used,
+        x.tokens != null ? `Context used: ${kilo(x.tokens)} of ${kilo(x.size)} tokens` : "Context used", 8))
       .child(div().ml(8).flex_none().text_size(11).text_color(t.dim).child(right));
-    // A subagent's model, effort (unless medium) and context, under its row.
-    const effort = x.effort && x.effort !== "medium" ? x.effort : null;
     const tip = `${kind.tip}: ${x.desc}`;
     const open = (el) => el.when(Boolean(live), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.view(`${x.kind}-${x.id}`, live, cx)));
-    if (x.kind !== "subagent" || !(x.model || effort || x.used != null)) return open(row).tooltip(tip);
-    const used = x.used == null ? null : Math.round(x.used);
-    // Tooltip, hover and click sit on the wrapper, so they cover both lines.
-    return open(v_flex().id(`work-box-${x.kind}-${x.id}`).flex_none().rounded(8).tooltip(tip))
-      .child(row)
-      .child(h_flex().h(15).mb(2).pl(indent + 6).pr(8).items_center().text_size(11).text_color(t.dim).overflow_hidden()
-        .children(lines.map((l) => div().w(9).h(15).mr(4).flex_none()
-          .when(l === "├" || l === "│", (el) => el.border_l(1.5).border_color(t.input))))
-        .child(div().w(20).flex_none())
-        .child(h_flex().gap(6).items_center()
-          .when(Boolean(x.model), (m) => m.child(div().flex_none().child(shortId(x.model))))
-          .when(Boolean(effort), (m) => m.child(div().flex_none().text_color(t.muted).child(effort)))
-          .when(used != null, (m) => m.child(div().id(`sub-ctx-${x.id}`).flex_none()
-            .when(used >= 50, (c) => c.text_color(used >= 80 ? t.ansi1 : t.ansi3))
-            .tooltip(x.tokens != null ? `Context used: ${kilo(x.tokens)} of ${kilo(x.size)} tokens` : "Context used").child(`${used}%`)))));
+    return open(row).tooltip(tip);
   }
 
   fold(key, cx) {
@@ -672,7 +659,6 @@ export default class Sidebar extends View {
       const info = ctx.work[lead?.terminal];
       const used = info?.context;
       const effort = info?.effort && info.effort !== "medium" ? info.effort : null;
-      const agentLine = Boolean(info?.model || effort || used != null);
       const indent = tabX(nested); // under the tab's icon; the name starts 24 further
       const foldKey = `kids-${lead?.terminal}`;
       const open = !this.folded.has(foldKey);
@@ -706,18 +692,11 @@ export default class Sidebar extends View {
         .child(h_flex().h(28).pl(indent).pr(8).gap(8).items_center()
           .child(iconCell(tabIcon(lead?.program, sudo, t)))
           .child(div().id(`tab-title-${tab.id}`).flex_1().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).tooltip(full).child(name))
+          .children(usageChips(t, `ctx-${tab.id}`, effort, used, "Context used"))
           .when(count > 0 && (hot || !open), (el) => el.child(this.control(t, `fold-${tab.id}`,
             h_flex().gap(3).items_center().child(svg(`${ICONS}/chevron-${open ? "down" : "right"}.svg`).size(11)).when(!open, (el) => el.child(String(count))),
             (cx) => this.fold(foldKey, cx))))
-          .child(status(t, tabMark(this.track, tab))))
-        // Under the name: its agent (model, effort unless medium, context).
-        .when(agentLine, (el) => el.pb(4))
-        .when(agentLine, (el) => el.child(
-          h_flex().h(17).pl(indent + 24).pr(8).gap(6).items_center().text_size(11).text_color(t.dim).overflow_hidden()
-            .when(Boolean(info?.model), (m) => m.child(div().flex_none().child(shortId(info.model))))
-            .when(Boolean(effort), (m) => m.child(div().flex_none().text_color(t.muted).child(effort)))
-            .when(used != null, (m) => m.child(div().id(`ctx-${tab.id}`).flex_none()
-              .when(used >= 50, (c) => c.text_color(used >= 80 ? t.ansi1 : t.ansi3)).tooltip("Context used").child(`${used}%`)))));
+          .child(status(t, tabMark(this.track, tab))));
       if (!open) return [row];
       const subs = kids.map((s) => {
         const k = s.t;

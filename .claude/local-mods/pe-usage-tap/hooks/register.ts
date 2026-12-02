@@ -1,6 +1,6 @@
 import type { Register } from 'claude-code'
 
-// Tells Herdr what the status lines used to: plan limits, context fill, model, effort and
+// Tells Herdr what the status lines used to: plan limits, context fill, effort and
 // each subagent's usage, as labels on this terminal (`hc label <terminal> k=v`; `k=` removes).
 let effort: string | undefined
 const labelled = new Map<string, string>()
@@ -51,7 +51,6 @@ async function writeMain($: any, e: Measure) {
   await setLabels($, term, {
     pe_session: await $.session.id(),
     pe_ctx: e.context.percent === undefined ? null : String(e.context.percent),
-    pe_model: await $.session.model(), // the raw id: the sidebar names it
     pe_effort: effort ?? null,
     // The account's limits on every terminal; a reader takes the newest `at`.
     ...(pe_limits ? { pe_limits } : {}),
@@ -66,7 +65,6 @@ async function writeAgents($: any) {
     const size = a.contextWindowSize
     const ok = typeof size === 'number' && size > 0
     out[a.id] = {
-      model: a.model ?? null,
       effort: a.effort === undefined ? null : String(a.effort),
       used: ok ? (a.tokenCount / size) * 100 : null,
       tokens: ok ? a.tokenCount : null,
