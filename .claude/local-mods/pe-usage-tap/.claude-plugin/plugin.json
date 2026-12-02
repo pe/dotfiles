@@ -1,1 +1,1 @@
-{ "name": "pe-usage-tap", "version": "0.1.0", "description": "Writes plan limits, context fill, model, effort and subagent usage as labels on the Herdr terminal it runs in (`hc label`)." }
+{ "name": "pe-usage-tap", "version": "0.2.0", "description": "Writes plan limits, context fill, model, effort and subagent usage and background work (subagents, tasks, crons, wakeup) as labels on the Herdr terminal it runs in (`hc label`)." }

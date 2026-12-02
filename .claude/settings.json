@@ -1,92 +1,26 @@
 {
-  "env": {
-    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"
+  "disableDeepLinkRegistration" : "disable",
+  "enabledPlugins" : {
+    "mattpocock-skills@claude-plugins-official" : true,
+    "pe-usage-tap@local-mods" : true
   },
-  "hooks": {
-    "SessionStart": [
+  "env" : {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY" : "1"
+  },
+  "feedbackDrafts" : "off",
+  "hooks" : {
+    "Stop" : [
       {
-        "hooks": [
+        "hooks" : [
           {
-            "type": "command",
-            "command": "python3 -I ~/.config/herdr-app/mods/pe-sidebar/hook.py",
-            "async": true
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -I ~/.config/herdr-app/mods/pe-sidebar/hook.py",
-            "async": true
-          }
-        ]
-      }
-    ],
-    "SubagentStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -I ~/.config/herdr-app/mods/pe-sidebar/hook.py",
-            "async": true
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -I ~/.config/herdr-app/mods/pe-sidebar/hook.py",
-            "async": true
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -I ~/.config/herdr-app/mods/pe-sidebar/hook.py",
-            "async": true
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "in=$(cat); case \"$in\" in *backgroundTaskId*) printf %s \"$in\" | python3 -I ~/.config/herdr-app/mods/pe-sidebar/hook.py;; esac",
-            "async": true
-          }
-        ]
-      },
-      {
-        "matcher": "Monitor|CronCreate|CronDelete|ScheduleWakeup|TaskStop",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -I ~/.config/herdr-app/mods/pe-sidebar/hook.py",
-            "async": true
+            "async" : true,
+            "command" : "python3 -I ~\/.config\/herdr-app\/mods\/pe-sidebar\/hook.py",
+            "type" : "command"
           }
         ]
       }
     ]
   },
-  "enabledPlugins": {
-    "mattpocock-skills@claude-plugins-official": true,
-    "pe-usage-tap@local-mods": true
-  },
-  "feedbackDrafts": "off",
-  "theme": "auto",
-  "preferredNotifChannel": "notifications_disabled",
-  "disableDeepLinkRegistration": "disable"
+  "preferredNotifChannel" : "notifications_disabled",
+  "theme" : "auto"
 }
