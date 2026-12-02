@@ -28,12 +28,12 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-// What the hooks (hook.py) and the pe-usage-tap mod keep for each Claude Code is read from the
-// terminal's labels (pe_*).
+// What the pe-usage-tap mod and hook.py's Stop hook (pe_running) keep for each Claude Code is
+// read from the terminal's labels (pe_*).
 
-// A terminal's work as rows to show now: its subagents (as hook.py keeps them) and its
+// A terminal's work as rows to show now: its subagents (as the pe-usage-tap mod keeps them) and its
 // background tasks, minus what has run out by itself (a monitor's time, a wakeup, a one-off cron).
-function workRows(w, now, agents, ended) {
+function workRows(w, now, agents, ended, running) {
   const sec = now / 1000;
   const subagents = Object.entries(w?.subagents ?? {})
     .map(([id, x]) => ({ id, desc: x.desc || x.type || "Subagent", start: x.start, file: x.file, ...agents?.[id] }))
@@ -41,6 +41,8 @@ function workRows(w, now, agents, ended) {
   const tasks = [
     ...Object.entries(w?.tasks ?? {})
       .filter(([id, x]) => !ended?.has(id) && (x.kind !== "monitor" || !x.until || x.until > sec))
+      // Not listed as running at the last Stop, though it began before it: it has ended.
+      .filter(([id, x]) => !(running && x.start < running.at && !running.ids.includes(id)))
       .map(([id, x]) => ({ kind: x.kind, id, desc: x.desc, start: x.start, output: x.output })),
     // A recurring cron lasts 7 days; a one-off until its time.
     ...Object.entries(w?.crons ?? {})
@@ -51,7 +53,7 @@ function workRows(w, now, agents, ended) {
   return { subagents, tasks };
 }
 
-// What each terminal running a Claude Code has going on, as its labels say (pe_work from hook.py,
+// What each terminal running a Claude Code has going on, as its labels say (pe_running from hook.py,
 // the rest from the pe-usage-tap mod): { context, model, effort, subagents, tasks }.
 function workOf(ps, all, now, ended) {
   const labels = Object.fromEntries(all.map((k) => [k.address, k.labels ?? {}]));
@@ -64,10 +66,13 @@ function workOf(ps, all, now, ended) {
     const fromLabels = Boolean(L.pe_session) && (!w?.session || w.session === L.pe_session);
     const used = fromLabels && L.pe_ctx ? Number(L.pe_ctx) : null;
     if (!w && !fromLabels) continue;
+    // The Stop hook's list of what still runs, if it is of this session's work.
+    const r = parseJson(L.pe_running);
+    const running = w && r?.session === w.session && Array.isArray(r.ids) ? r : null;
     out[p.terminal] = {
       context: typeof used === "number" ? Math.round(used) : null,
       effort: (fromLabels && L.pe_effort) || null,
-      ...workRows(w, now, fromLabels ? parseJson(L.pe_agents) : null, ended),
+      ...workRows(w, now, fromLabels ? parseJson(L.pe_agents) : null, ended, running),
     };
   }
   return out;
@@ -252,10 +257,10 @@ export default class Sidebar extends View {
     for (const t of Object.values(this.viewers)) run("terminal.kill", { terminal: t });
   }
 
-  // A command's output ends in "[exited with code N]" once it is done. A long turn has no Stop for
-  // hook.py to drop it at, so its row is hidden here.
+  // A command's or a monitor's output ends in "[exited with code N]" once it is done. A long turn
+  // has no Stop for hook.py to drop it at, so its row is hidden here.
   async reapEnded() {
-    const open = Object.values(this.work).flatMap((w) => w.tasks).filter((x) => x.kind === "shell" && x.output && !this.ended.has(x.id));
+    const open = Object.values(this.work).flatMap((w) => w.tasks).filter((x) => (x.kind === "shell" || x.kind === "monitor") && x.output && !this.ended.has(x.id));
     const tails = await Promise.all(open.map((x) => exec("tail", ["-c", "200", x.output]).catch(() => null)));
     open.forEach((x, i) => { if (/\[exited with code \d+\]\s*$/.test(tails[i]?.stdout ?? "")) this.ended.add(x.id); });
   }
