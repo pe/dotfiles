@@ -36,6 +36,13 @@ export default class Topbar extends View {
     const leads = leadPanes(all);
     const f = focused();
     const panelOn = panel && !panel.hidden;
+    const shown = find(root, "panel-body")?.active;
+    // A panel button shows its tab, or hides the panel when that tab is already the one open.
+    const toggle = (child) => () => {
+      if (panelOn && shown === child) return run("layout.hide", { id: "panel" });
+      run("layout.select", { stack: "panel-body", child });
+      run("layout.show", { id: "panel" });
+    };
     const lights = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? (root.traffic_lights[0] + 64) / settings().zoom
       : 10;
@@ -69,8 +76,8 @@ export default class Topbar extends View {
         .child(status(t, tabMark(this.track, c)));
     };
 
-    // pt(8) mirrors the 8 px padding the panes have below the bar, so the row looks centered.
-    return h_flex().size_full().min_w(0).pl(lights).pr(10).pt(8).gap(3).items_center()
+    // pb(8) mirrors the 8 px padding above the bar (the work column's), so the row looks centered.
+    return h_flex().size_full().min_w(0).pl(lights).pr(10).pb(8).gap(3).items_center()
       .when(Boolean(space), (el) => el.child(
         h_flex().id("pt-space").h(28).px(10).mr(4).flex_none().items_center().rounded(6).text_size(12.5)
           .bg(t.hover).text_color(t.foreground).on_mouse_down("left", stop)
@@ -79,6 +86,7 @@ export default class Topbar extends View {
           .child(div().max_w(160).truncate().child(space.name))))
       .child(h_flex().flex_1().min_w(0).gap(3).items_center().children((space?.tabs ?? []).map(tab)))
       .child(button("pt-new", "New tab", `${ICONS}/plus.svg`, false, () => run("tab.new", { space: space?.id })))
-      .child(button("pt-changes", "Changes (cmd-g)", "mods/changes/changes.svg", panelOn, () => run("layout.toggle", { id: "panel" })));
+      .child(button("pt-files", "Files", `${ICONS}/files.svg`, panelOn && shown === "files", toggle("files")))
+      .child(button("pt-changes", "Changes (cmd-g)", "mods/changes/changes.svg", panelOn && shown === "changes", toggle("changes")));
   }
 }

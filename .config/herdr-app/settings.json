@@ -3,8 +3,6 @@
   "sounds": {
     "enabled": true
   },
-  "font_ligatures": false,
-  "minimum_contrast": 1,
   "font": "0xProto Nerd Font",
   "font_size": 13,
   "telemetry": false,
@@ -15,5 +13,13 @@
   },
   "worktrees": {
     "directory": "~/Documents/worktrees"
+  },
+  "layouts": {
+    "main": {
+      "pane_gaps": "4",
+      "sidebar_button": "rail",
+      "space_marks": "letter",
+      "helpers": "show"
+    }
   }
 }

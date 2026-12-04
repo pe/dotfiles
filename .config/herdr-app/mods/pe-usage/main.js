@@ -1,5 +1,5 @@
 // Claude's plan usage at the foot of the sidebar: the five-hour session and the weekly
-// limit, as % used. The pe-usage-tap mod (~/.claude/local-mods) sets it as the `pe_limits`
+// limit, as bars (the % is in each bar's tooltip). The pe-usage-tap mod (~/.claude/local-mods) sets it as the `pe_limits`
 // label on each Claude Code's terminal; the newest one is read here. It moves when a
 // Claude Code session does, which is when it changes.
 
@@ -30,22 +30,25 @@ export default class Usage extends View {
   render() {
     const limits = newestLimits();
     const t = theme();
-    const tone = (n) => (n >= 90 ? t.blocked : n >= 75 ? t.ansi3 : t.foreground);
-    const part = (id, label, w) => {
+    const tone = (n) => (n >= 90 ? t.blocked : n >= 75 ? t.ansi3 : t.accent);
+    // Five blocks in one row: icon, "5h", bar, "7d", bar. Labels and icon are fixed;
+    // the two bars are flex_1 siblings, so they always get the same width.
+    const label = (text) => div().flex_none().text_color(t.dim).child(text);
+    const bar = (id, w) => {
       // A window past its reset starts again from nothing.
       const left = until((w?.resets_at ?? NaN) * 1000 - Date.now());
       const n = typeof w?.used_percentage === "number" ? (left ? w.used_percentage : 0) : null;
-      return h_flex().id(id).gap(5).items_center().flex_none()
-        .when(Boolean(left), (el) => el.tooltip(`Resets in ${left}`))
-        .child(div().text_color(t.dim).child(label))
-        .child(div().font_medium().text_color(n == null ? t.dim : tone(n)).child(n == null ? "–" : `${Math.round(n)}%`));
+      const pct = n == null ? 0 : Math.max(0, Math.min(100, n));
+      return div().id(id).flex_1().min_w(0).h(4).rounded(2).bg(t.border).overflow_hidden()
+        .when(Boolean(left), (el) => el.tooltip(`${n == null ? "–" : Math.round(n) + "%"} used, resets in ${left}`))
+        .child(div().h(4).w(`${pct}%`).rounded(2).bg(tone(pct)));
     };
-    return h_flex().id("pe-usage").size_full().bg(t.chrome).border_t(1).border_color(t.border).px(16).gap(14).items_center()
-      .text_size(12)
-      .child(div().id("u-icon").flex_none().tooltip("Claude plan usage").child(image("icons/claude.svg").w(16).h(16)))
-      .when(!limits, (el) => el.child(div().flex_1().truncate().text_color(t.dim).child("Waiting for Claude Code")))
-      .when(Boolean(limits), (el) => el
-        .child(part("u-5h", "5h", limits.five_hour))
-        .child(part("u-wk", "Week", limits.seven_day)));
+    return h_flex().id("pe-usage").size_full().bg(t.chrome).px(16).pb(8).gap(6).items_center()
+      .text_size(11.5)
+      .child(div().id("u-icon").flex_none().mr(6).tooltip("Claude plan usage").child(image("icons/claude.svg").w(16).h(16)))
+      .child(label("5h"))
+      .child(bar("u-5h", limits?.five_hour))
+      .child(label("7d").ml(8))
+      .child(bar("u-wk", limits?.seven_day));
   }
 }
