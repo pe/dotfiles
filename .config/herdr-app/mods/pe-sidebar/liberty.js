@@ -1,4 +1,4 @@
-// The running Liberty of a space's git checkout and the URL of its SPA, read from the server's own log. macOS, this computer only.
+// The running Liberty of a git checkout and the URL of its SPA, read from the server's own log. macOS, this computer only.
 import { exec } from "herdr";
 import { readdir } from "fs/promises";
 
@@ -38,15 +38,13 @@ async function inCheckout(root) {
   return found.filter(Boolean);
 }
 
-// { spaceId: [{ port, url }] }. `places`: [{ id, folder }], where each space is now; every space in a checkout lists its Liberty.
-export async function scanLiberty(places) {
-  const spaceRoots = await Promise.all(places.map(async (p) => [p.id, p.folder && (await gitRoot(p.folder))]));
-  const perRoot = new Map();
-  for (const [, root] of spaceRoots) if (root && !perRoot.has(root)) perRoot.set(root, inCheckout(root));
-  const bySpace = {};
-  for (const [id, root] of spaceRoots) {
-    const found = root ? await perRoot.get(root) : [];
-    if (found.length) bySpace[id] = found;
-  }
-  return bySpace;
+// { gitRoot: [{ port, url }] } for the checkouts with a running Liberty. `folders`: every folder something works in now.
+export async function scanLiberty(folders) {
+  const roots = new Set((await Promise.all([...new Set(folders)].map(gitRoot))).filter(Boolean));
+  const byRoot = {};
+  await Promise.all([...roots].map(async (root) => {
+    const found = await inCheckout(root);
+    if (found.length) byRoot[root] = found;
+  }));
+  return byRoot;
 }

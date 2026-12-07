@@ -223,7 +223,7 @@ export default class Sidebar extends View {
     this.work = {};
     // Folded spaces and folded sub-agent trees, by space id / terminal address.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
-    this.liberty = {}; // space -> the SPA of its checkout's running Liberty (liberty.js)
+    this.liberty = {}; // git toplevel -> the SPA of that checkout's running Liberty (liberty.js)
     if (checking()) return;
     this.scanLiberty(cx);
     cx.timer.every(4000, (cx) => window()?.active && this.scanLiberty(cx));
@@ -236,14 +236,17 @@ export default class Sidebar extends View {
     });
   }
 
-  // The Liberty of each space's checkout, if one is running.
+  // The Liberty of every checkout something works in (a space's folder or any pane's), if one is running.
   scanLiberty(cx) {
     if (this.scanning) return;
     this.scanning = true;
     cx.spawn(async (cx) => {
       try {
         const ps = panes();
-        const next = await scanLiberty(spaces().filter((s) => !s.machine).map((s) => ({ id: s.id, folder: where(s, ps) })));
+        const local = spaces().filter((s) => !s.machine);
+        const tabs = new Set(local.flatMap((s) => (s.tabs ?? []).map((c) => c.id)));
+        const folders = [...ps.filter((p) => tabs.has(p.tab) && p.cwd).map((p) => p.cwd), ...local.map((s) => where(s, ps))];
+        const next = await scanLiberty(folders.filter(Boolean));
         if (JSON.stringify(next) !== JSON.stringify(this.liberty)) { this.liberty = next; cx.notify(); }
       } catch (e) {
         console.warn(`pe-sidebar: Liberty scan failed: ${e}`);
@@ -567,7 +570,7 @@ export default class Sidebar extends View {
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const folded = this.folded.has(w.id);
-    const servers = away || folded ? [] : this.liberty[w.id] ?? [];
+    const servers = folded ? [] : this.liberty[g?.top] ?? [];
     const hot = this.hovered === w.id;
     // A detached HEAD has no branch to name: its line is only the status, and only when there is one.
     const detached = g?.branch === "(detached)";
