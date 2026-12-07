@@ -3,8 +3,8 @@
 // background commands, scheduled prompts (hook.py's labels); on the tab, a line for its agent
 // (model, effort unless medium, context used); on the space, a line of its folder's git
 // (branch, and status as starship's). Sets the window's title to "Herdr · space · session". Click to
-// show, right-click for its menu, drag a space to reorder. Worktree spaces sit under their
-// main checkout's; folding a main space folds them in too.
+// show, right-click for its menu, drag a space to reorder. Inside a space, tabs working in
+// different checkouts of a repo (main first, then worktrees) get a heading each, with its git.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
@@ -210,9 +210,6 @@ export default class Sidebar extends View {
     this.track = { ran: {}, finished: new Set() }; // see trackFinished (tabs.js)
     this.at = {}; // space -> its where() at the last look
     this.watching = new Map(); // local repos' pending folder watches
-    // Spaces made while this runs wait for their git, so a worktree appears under its repo
-    // instead of jumping there.
-    this.shown = new Set(spaces().map((s) => s.id));
     this.drag = null; // a space being dragged: { id, moved }, from the press on its header to the release anywhere
     this.zone = null; // the drop zone the pointer is on during a drag (see dropZone)
     this.hovered = null;
@@ -457,40 +454,6 @@ export default class Sidebar extends View {
     });
   }
 
-  // Spaces in order, each worktree space moved under its main checkout's.
-  ordered(sp, ps) {
-    // Its git is known (a place without one is never looked at, so it needn't wait).
-    const ready = (w) => this.shown.has(w.id) || !where(w, ps) || where(w, ps) in this.git;
-    for (const w of sp) if (!this.shown.has(w.id) && ready(w)) this.shown.add(w.id);
-    const list = sp.map((w, i) => ({ w, i, g: this.git[where(w, ps)] ?? null }));
-    const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
-    const nested = (r) => r.g?.linked && mains.has(r.g.repo);
-    const out = [];
-    const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
-    for (const r of list) {
-      if (nested(r)) continue;
-      out.push({ ...r, tree: false });
-      if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
-      placed.add(r.g.repo);
-      out.push(...list.filter((k) => nested(k) && k.g.repo === r.g.repo).map((k) => ({ ...k, tree: true })));
-    }
-    // Keep the model's order in step, so space.next and the menus agree with the list.
-    const order = sp.map((w) => w.id);
-    const target = out.map((r) => r.w.id);
-    const key = JSON.stringify(target);
-    if (order.every((id, i) => id === target[i])) this.ordering = null;
-    else if (this.ordering !== key) {
-      this.ordering = key;
-      for (let i = 0; i < out.length; i++) {
-        const from = order.indexOf(out[i].w.id);
-        if (from === i) continue;
-        run("space.move", { id: out[i].w.id, index: i + 1 });
-        order.splice(i, 0, order.splice(from, 1)[0]);
-      }
-    }
-    return out.filter((r) => this.shown.has(r.w.id));
-  }
-
   // Only what's unusual, after the name: the repo, when the name doesn't already say it.
   // The branch and the status are on the space's own second line.
   gitTail(g, tree, name, t) {
@@ -565,8 +528,8 @@ export default class Sidebar extends View {
       .when(rest || hot, (el) => el.child(div().absolute().left(8).right(8).top(line).h(hot ? 2 : 1).bg(hot ? t.accent : t.input)));
   }
 
-  // `away`: the heading of a checkout with no space of its own; it only folds its tabs.
-  spaceRow({ w, i, g, tree, trees, away }, t) {
+  // `away`: the heading of a further checkout inside a space (worktree look); it only folds its tabs.
+  spaceRow({ w, i, g, away }, t) {
     const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const folded = this.folded.has(w.id);
@@ -577,16 +540,14 @@ export default class Sidebar extends View {
     const marks = g?.st ? statusMarks(g.st) : "";
     const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks));
     const header = h_flex().h(30).gap(9).items_center()
-      .when(tree, (el) => el.child(iconCell(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim))))
-      .when(!tree, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
+      .when(away, (el) => el.child(iconCell(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim))))
+      .when(!away, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
       .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_medium().text_color(t.foreground).child(w.name))
-      .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1())
+      .child(g ? this.gitTail(g, away, w.name, t) : div().flex_1())
       .when(hot && !away, (el) => el.child(this.control(t, `space-add-${w.id}`, svg(`${ICONS}/plus.svg`).size(12), () => {
         if (!w.active) run("space.select", { id: w.id });
         openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
       })))
-      .when(trees > 0, (el) => el.child(h_flex().id(`trees-${w.id}`).flex_none().gap(3).items_center().text_size(11).text_color(t.dim).tooltip("Worktrees folded in")
-        .child(svg(`${ICONS}/branch.svg`).size(11).flex_none()).child(String(trees))))
       .when(folded && w.status && w.status !== "idle", (el) => el.child(status(t, w.status)))
       .when(hot || folded, (el) => el.child(this.control(t, `space-fold-${w.id}`,
         svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(11), (cx) => this.fold(w.id, cx))));
@@ -613,12 +574,12 @@ export default class Sidebar extends View {
         ? openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { folder: g.top, machine: w.machine, action: "open" } })
         : openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } }))
       // A worktree's icon sits under the tab icons above it.
-      .when(tree, (el) => el.pl(TREE_X))
+      .when(away, (el) => el.pl(TREE_X))
       .child(header)
       // Under the name: its git (branch, status on the right), aligned with the name.
       .when(gitLine || servers.length > 0, (el) => el.pb(4))
       .when(gitLine, (el) => el.child(
-        infoRow(t, tree)
+        infoRow(t, away)
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
             .when(!detached, (b) => b
               .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
@@ -626,7 +587,7 @@ export default class Sidebar extends View {
           .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))))
       // One line per running Liberty of this checkout: its port; click opens the SPA.
       .when(servers.length > 0, (el) => el.child(
-        v_flex().children(servers.map((p) => infoRow(t, tree).id(`liberty-${w.id}-${p.port}`)
+        v_flex().children(servers.map((p) => infoRow(t, away).id(`liberty-${w.id}-${p.port}`)
           .tooltip(`Open ${p.url}`)
           .cursor_pointer()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -635,25 +596,38 @@ export default class Sidebar extends View {
           .child(div().min_w(0).truncate().child(String(p.port)))))));
   }
 
-  // A space's own tabs, then one heading per other checkout its agents work in now.
-  groupedTabs(r, t, ctx, entries) {
-    const out = this.tabRows(r.tree, t, ctx, entries.filter((e) => !e.away));
-    const tops = [...new Set(entries.filter((e) => e.away).map((e) => e.away.top))];
-    for (const top of tops) {
-      const mine = entries.filter((e) => e.away?.top === top);
-      const g = mine[0].away;
-      ctx.index += 1;
-      const key = `away-${r.w.id}-${top}`;
-      out.push(this.spaceRow({ w: { id: key, name: base(top), active: false, status: null, machine: r.w.machine }, i: 1, g, tree: true, trees: 0, away: true }, t));
-      if (!this.folded.has(key)) out.push(...this.tabRows(true, t, ctx, mine));
+  // A space's tabs, grouped by the checkout each one's agent works in now: main first, then the
+  // worktrees in tab order. The one checkout, or else the first main checkout, is the space itself:
+  // its git is on the space row (`g`) and its tabs follow it, after the tabs outside any repo. Every
+  // other checkout gets a heading, so only a space row carries a letter badge.
+  spaceTabs(w, t, ctx, ps) {
+    const groups = new Map();
+    for (const tab of w.tabs ?? []) {
+      const g = this.git[ctx.leads.get(tab.id)?.cwd] ?? null;
+      const key = g?.top ?? "";
+      (groups.get(key) ?? groups.set(key, { g, tabs: [] }).get(key)).tabs.push(tab);
     }
-    return out;
+    const repos = [...groups.values()].filter((x) => x.g).sort((a, b) => Number(a.g.linked) - Number(b.g.linked));
+    const own = repos.length === 1 || repos[0]?.g.linked === false ? repos[0] : null;
+    const others = repos.filter((x) => x !== own);
+    const heading = ({ g, tabs }) => {
+      ctx.index += 1;
+      const key = `away-${w.id}-${g.top}`;
+      const row = this.spaceRow({ w: { id: key, name: base(g.top), active: false, status: null, machine: w.machine }, i: 1, g, away: true }, t);
+      return this.folded.has(key) ? [row] : [row, ...this.tabRows(w, true, t, ctx, tabs)];
+    };
+    // No headings: the tabs keep the order they were opened in.
+    const here = others.length ? [...(groups.get("")?.tabs ?? []), ...(own?.tabs ?? [])] : (w.tabs ?? []);
+    return {
+      g: own?.g ?? (repos.length ? null : this.git[where(w, ps)] ?? null),
+      rows: this.folded.has(w.id) ? [] : [...this.tabRows(w, false, t, ctx, here), ...others.flatMap(heading)],
+    };
   }
 
   // One row per tab, named after its agent or program, with its sub-agents under it.
-  tabRows(nested, t, ctx, entries) {
+  tabRows(w, nested, t, ctx, tabs) {
     const { leads, byPane, listed, all, f, order } = ctx;
-    return entries.flatMap(({ tab, owner: w }) => {
+    return tabs.flatMap((tab) => {
       const lead = leads.get(tab.id);
       const on = w.active && tab.active;
       const tabPanes = byPane.get(tab.id) ?? [];
@@ -773,7 +747,6 @@ export default class Sidebar extends View {
 
     const leads = leadPanes(ps);
     this.windowTitle(sp, leads);
-    const rows = this.ordered(sp, ps);
     const all = terminals();
     const work = workOf(ps, all, Date.now(), this.ended);
     this.work = work;
@@ -792,34 +765,12 @@ export default class Sidebar extends View {
       index: 0,
     };
     this.activeAt = -1;
-    // A folded main space takes its worktree spaces with it.
-    const foldedRepos = new Set(rows.filter((r) => !r.tree && r.g && !r.g.linked && this.folded.has(r.w.id)).map((r) => r.g.repo));
-    const hidden = (r) => r.tree && foldedRepos.has(r.g.repo);
-    // A tab sits under the space whose folder's git root is where its agent works now
-    // (after a cd, or an agent moving into a worktree); no such space: under its own.
-    const entries = new Map();
-    for (const r of rows) {
-      for (const tab of r.w.tabs ?? []) {
-        const top = this.git[leads.get(tab.id)?.cwd]?.top;
-        const home = !top || r.g?.top === top ? r : rows.find((k) => k.g?.top === top);
-        const into = home ?? r;
-        // No space for that checkout: the tab gets a heading of its own inside its space.
-        const away = !home && top && r.g?.top !== top ? this.git[leads.get(tab.id).cwd] : null;
-        (entries.get(into.w.id) ?? entries.set(into.w.id, []).get(into.w.id)).push({ tab, owner: r.w, away });
-      }
-    }
-    const visible = rows.filter((r) => !hidden(r));
-    const first = visible.find((r) => !r.tree);
-    const list = visible.flatMap((r) => {
-      // Above each space, a drop zone: its line (in the tree lines' color) separates it from the one before, and the first
-      // has only a small gap. Above each worktree, a shorter, centred line, which is no drop zone: worktrees stay under
-      // their main space.
-      const divider = r.tree ? div().id(`space-line-${r.w.id}`).flex_none().h(1).mx(56).mt(8).mb(4).bg(t.input)
-        : this.dropZone(t, r.w.id, r === first ? { gap: 6, line: 2, rest: false } : { gap: 13, line: 8, rest: true });
-      ctx.index += 2; // the divider and the space row: the scroll-into-view index counts every child of the list
-      const trees = foldedRepos.has(r.g?.repo) && !r.tree ? rows.filter((k) => hidden(k) && k.g.repo === r.g.repo).length : 0;
-      const tabs = this.folded.has(r.w.id) ? [] : this.groupedTabs(r, t, ctx, entries.get(r.w.id) ?? []);
-      return [divider, this.spaceRow({ ...r, trees }, t), ...tabs];
+    const list = sp.flatMap((w, i) => {
+      // Above each space, a drop zone: its line separates it from the one before, and the first has only a small gap.
+      const zone = this.dropZone(t, w.id, i === 0 ? { gap: 6, line: 2, rest: false } : { gap: 13, line: 8, rest: true });
+      ctx.index += 2; // the drop zone and the space row: the scroll-into-view index counts every child of the list
+      const { g, rows } = this.spaceTabs(w, t, ctx, ps);
+      return [zone, this.spaceRow({ w, i, g, away: false }, t), ...rows];
     });
     setAgentOrder(ctx.order);
     // Bring the shown tab into view when it, or its place in the list, changes.
