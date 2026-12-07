@@ -11,7 +11,7 @@
       "id": "sidebar",
       "type": "column",
       "size": { "px": 300 },
-      "min": 230,
+      "min": 280,
       "resizable": false,
       "children": [
         {

@@ -4,9 +4,27 @@
 
 import { div, image, svg, View } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { layout, run, theme, window } from "herdr";
+import { exec, focused, layout, panes, run, spaces, theme, window } from "herdr";
 
 const find = (n, id) => n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean) ?? null;
+
+// Opens the shown space's git checkout (its worktree root, else the live folder) in IntelliJ.
+async function openInIdea() {
+  const space = spaces().find((s) => s.active);
+  if (!space || space.machine) return;
+  const tabs = new Set(space.tabs.map((t) => t.id));
+  const cwd = focused()?.cwd || panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder;
+  if (!cwd) return;
+  let root = cwd;
+  try {
+    const r = await exec("git", ["rev-parse", "--show-toplevel"], { cwd });
+    if (r.code === 0 && r.stdout.trim()) root = r.stdout.trim();
+  } catch {}
+  try {
+    if ((await exec("open", ["-a", "IntelliJ IDEA", root])).code === 0) return;
+  } catch {}
+  await exec("idea", [root]).catch(() => {});
+}
 
 export default class Header extends View {
   render() {
@@ -32,6 +50,7 @@ export default class Header extends View {
         .child(div().font_semibold().text_color(t.foreground).child("Herdr")))
       .child(button("space-new", "New space", "mods/workspace-chrome/plus.svg", false, () => run("space.new")))
       .child(button("panel-files", "Files", "mods/workspace-chrome/files.svg", panelOn && shown === "files", toggle("files")))
-      .child(button("panel-changes", "Changes (cmd-g)", "mods/changes/changes.svg", panelOn && shown === "changes", toggle("changes")));
+      .child(button("panel-changes", "Changes (cmd-g)", "mods/changes/changes.svg", panelOn && shown === "changes", toggle("changes")))
+      .child(button("open-idea", "Open in IntelliJ", "mods/pe-header/idea.svg", false, openInIdea));
   }
 }
