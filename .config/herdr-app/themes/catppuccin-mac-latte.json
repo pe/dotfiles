@@ -20,5 +20,8 @@
     "#ef95d7",
     "#19a1a8",
     "#6c6f85"
-  ]
+  ],
+  "colors": {
+    "chrome": "#ffffff"
+  }
 }
