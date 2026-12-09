@@ -13,7 +13,7 @@ $character"""
 
 right_format = """
 $cmd_duration\
-$java\
+${custom.java}\
 $jobs\
 $shlvl"""
 
@@ -63,10 +63,13 @@ style = "blue"
 [hostname]
 format = "[$hostname]($style):"
 
-[java]
-version_format = "${major}"
+# jenv version-name instead of the jenv shim + JVM start (~400ms per prompt).
+[custom.java]
+command = "jenv version-name"
+when = 'd=$PWD; while [ -n "$d" ]; do for f in pom.xml build.gradle build.gradle.kts; do [ -f "$d/$f" ] && exit 0; done; d=${d%/*}; done; exit 1'
+shell = ["sh"]
 symbol = ""
-format = " [${symbol} (${version})]($style)"
+format = " [${symbol} ${output}]($style)"
 style = "#5382a1"
 
 [jobs]
