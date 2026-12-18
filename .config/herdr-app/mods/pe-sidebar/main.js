@@ -10,7 +10,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking } from "herdr";
+import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking, home, readTextFile } from "herdr";
 
 import { scanLiberty } from "./liberty.js";
 import { scanDb } from "./db.js";
@@ -28,6 +28,7 @@ function where(s, ps) {
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
+const JIRA_KEY = /[A-Z][A-Z0-9]+-\d+/;
 // What a push, a commit or a branch switch changes in a checkout's git: its MR's pipeline may be a new one.
 const sigOf = (g) => `${g.branch}:${g.ahead}:${g.behind}`;
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
@@ -229,6 +230,7 @@ export default class Sidebar extends View {
     this.liberty = {}; // git toplevel -> the SPA of that checkout's running Liberty (liberty.js)
     this.dbs = {}; // git toplevel -> the checkout's PDB service (db.js)
     this.mrs = {}; // git toplevel -> { branch, sig, since, at, mr, failed }: the branch's open MR (mr.js), mr null: none
+    this.jiraUrl = null; // from ~/.jira_url (untracked), read with each branch lookup (check); without it no Jira line
     if (checking()) return;
     this.scanLiberty(cx);
     cx.timer.every(4000, (cx) => {
@@ -495,6 +497,7 @@ export default class Sidebar extends View {
       const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
       this.git[cwd] = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo, top, linked: repo !== `${top}/.git`, st: status.code === 0 ? parseStatus(status.stdout) : null };
+      this.jiraUrl = (await readTextFile(`${home()}/.jira_url`).catch(() => null))?.trim().replace(/\/+$/, "") || null;
       this.watch(repo, cx);
     } catch {
       this.git[cwd] ??= null;
@@ -611,6 +614,8 @@ export default class Sidebar extends View {
     const mrEntry = g ? this.mrs[g.top] : null;
     const mr = !folded && g && mrEntry?.branch === g.branch ? mrEntry.mr : null;
     const mrStyle = mr ? mrLook(mr.status) : null;
+    // The Jira key in the branch name (feature/ZLPRODEV-3349-...), if it has one.
+    const jira = this.jiraUrl && g && !folded && !detached ? JIRA_KEY.exec(g.branch)?.[0] : null;
     const db = g && !folded ? this.dbs[g.top] : null;
     const header = h_flex().h(30).gap(9).items_center()
       .when(away, (el) => el.child(iconCell(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim))))
@@ -650,7 +655,7 @@ export default class Sidebar extends View {
       .when(away, (el) => el.pl(TREE_X))
       .child(header)
       // Under the name: its git (branch, status on the right), aligned with the name.
-      .when(gitLine || servers.length > 0 || Boolean(mr) || Boolean(db), (el) => el.pb(4))
+      .when(gitLine || servers.length > 0 || Boolean(mr) || Boolean(db) || Boolean(jira), (el) => el.pb(4))
       .when(gitLine, (el) => el.child(
         infoRow(t, away)
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
@@ -658,6 +663,15 @@ export default class Sidebar extends View {
               .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
               .child(div().min_w(0).truncate().child(g.branch))))
           .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))))
+      // The branch's Jira ticket: click opens it.
+      .when(Boolean(jira), (el) => el.child(
+        infoRow(t, away).id(`jira-${w.id}`)
+          .tooltip(`Open ${this.jiraUrl}/browse/${jira}`)
+          .cursor_pointer()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(`${this.jiraUrl}/browse/${jira}`); })
+          .child(iconCell(svg("mods/pe-sidebar/jira.svg").size(11).flex_none()))
+          .child(div().min_w(0).truncate().child(jira))))
       // The branch's open MR: its number and its pipeline's status; click opens it in GitLab.
       .when(Boolean(mr), (el) => el.child(
         infoRow(t, away).id(`mr-${w.id}`)
