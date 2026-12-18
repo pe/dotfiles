@@ -192,21 +192,17 @@ function duration(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-// Where things start, in px from the sidebar's edge. A space row has PAD at its sides; its branch and port lines are
-// indented LINE_PAD, past the 18px avatar and a 9px gap, so they start under its name at NAME_X. A worktree's icon sits
-// at TREE_X, under the tab icons above it; its lines are indented TREE_LINE_PAD, past a 16px icon cell and the same gap,
-// so they start under its name at TREE_NAME_X. Tabs start TAB_GAP left of the branch line they hang from.
+// Where things start, in px. Rows have PAD at their sides. A space's or worktree's info lines (branch, MR, DB, ports) hang from
+// a guide line under its avatar or marker; the text starts INFO_X from the row edge either way. Tabs start at TAB_X.
 const PAD = 8;
-const LINE_PAD = 27;
-const NAME_X = PAD + LINE_PAD;
-const TREE_X = 27;
-const TREE_LINE_PAD = 25;
-const TREE_NAME_X = TREE_X + TREE_LINE_PAD;
-const TAB_GAP = 8;
-const tabX = (nested) => (nested ? TREE_NAME_X : NAME_X) - TAB_GAP;
-// The 16px cell an icon sits in, and a space's second and third lines (branch, ports): indented, dim, small.
+const INFO_X = 20.5;
+const GUIDE_X = 8; // left edge of the guide line: centred under a space avatar and a worktree marker
+const TAB_X = 9;
+const LINE_UNDER_ICON = 7.25; // from the tab icon cell edge to the left edge of a 1.5px line centred under a 16px cell
+// The 16px cell an icon sits in.
 const iconCell = (icon) => h_flex().w(16).flex_none().justify_center().child(icon);
-const infoRow = (t, tree) => h_flex().h(17).pl(tree ? TREE_LINE_PAD : LINE_PAD).gap(8).items_center().text_size(11).text_color(t.dim);
+// A space's or worktree's info lines: indented, dim, small, hanging from a thin guide line. The line is each row's left border, so the rows join up.
+const infoRow = (t) => h_flex().h(17).ml(GUIDE_X).pl(INFO_X - GUIDE_X - 1.5).border_l(1.5).border_color(t.input).gap(8).items_center().text_size(11).text_color(t.dim);
 
 export default class Sidebar extends View {
   init(_props, cx) {
@@ -362,10 +358,10 @@ export default class Sidebar extends View {
 
   // A row for what the hooks found, under the tab: its icon, what it is, and its age,
   // its schedule or when it wakes. A subagent or a command with output opens live.
-  workRow(t, x, lines, nested) {
+  workRow(t, x, lines) {
     const kind = WORK[x.kind];
     const now = Date.now();
-    const indent = tabX(nested);
+    const indent = TAB_X;
     const right = x.kind === "cron" ? x.schedule : x.kind === "wakeup" ? `in ${duration(x.at * 1000 - now)}` : duration(now - x.start * 1000);
     const live = x.kind === "subagent" ? (x.file ? ["python3", "-I", `${appHome()}/mods/pe-sidebar/view.py`, x.file] : null)
       : x.output ? ["sh", "-c", 'printf "\\033]0;%s\\007" "$2"; exec tail -n +1 -F "$1"', "sh", x.output, x.desc] : null;
@@ -373,23 +369,22 @@ export default class Sidebar extends View {
     const used = x.used == null ? null : Math.round(x.used);
     const row = h_flex()
       .id(`work-${x.kind}-${x.id}`)
-      .h(24)
+      .h(26)
       .flex_none()
-      .pl(indent + 6)
+      .pl(indent + LINE_UNDER_ICON)
       .pr(8)
       .items_center()
-      .rounded(8)
+      .rounded(10)
       .text_size(12.5)
-      .children(lines.map((l) => div().self_start().mt(-4).w(9).h(16).mr(4).flex_none()
-        .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
-        .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6))))
+      .children(lines.map((l) => div().w(9).h(26).mr(4).flex_none()
+        .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))))
       .child(svg(kind.icon).size(13).mr(7).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(x.desc.split("\n")[0]))
       .children(usageChips(t, `sub-ctx-${x.id}`, effort, used,
         x.tokens != null ? `Context used: ${kilo(x.tokens)} of ${kilo(x.size)} tokens` : "Context used", 8))
       .child(div().ml(8).flex_none().text_size(11).text_color(t.dim).child(right));
     const tip = `${kind.tip}: ${x.desc}`;
-    const open = (el) => el.when(Boolean(live), (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.view(`${x.kind}-${x.id}`, live, cx)));
+    const open = (el) => el.when(Boolean(live), (e) => e.cursor_pointer().on_click((_e, cx) => this.view(`${x.kind}-${x.id}`, live, cx)));
     return open(row).tooltip(tip);
   }
 
@@ -528,9 +523,9 @@ export default class Sidebar extends View {
 
   // Only what's unusual, after the name: the repo, when the name doesn't already say it.
   // The branch and the status are on the space's own second line.
-  gitTail(g, tree, name, t) {
+  gitTail(g, name, t) {
     const same = (a) => a.toLowerCase() === name.toLowerCase();
-    const at = tree || same(g.name) ? "" : g.name;
+    const at = same(g.name) ? "" : g.name;
     return h_flex()
       .flex_auto()
       .min_w(at ? SIDE_MIN : 0)
@@ -546,7 +541,6 @@ export default class Sidebar extends View {
   control(t, id, child, action) {
     return div().id(id).h(18).px(3).gap(3).flex().flex_none().items_center().rounded(4)
       .text_size(11).text_color(t.dim).cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); action(cx); })
       .child(child);
@@ -600,9 +594,10 @@ export default class Sidebar extends View {
       .when(rest || hot, (el) => el.child(div().absolute().left(8).right(8).top(line).h(hot ? 2 : 1).bg(hot ? t.accent : t.input)));
   }
 
-  // `away`: the heading of a further checkout inside a space (worktree look); it only folds its tabs.
-  spaceRow({ w, i, g, away }, t) {
-    const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
+  // `away`: the heading of a further checkout inside a space (worktree look): no avatar, add button, repo name, drag or space menu.
+  spaceRow({ w, i, g, away, parent }, t) {
+    const space = !away;
+    const color = (shared("space.colors") ?? {})[parent ?? w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
     const folded = this.folded.has(w.id);
     const servers = folded ? [] : this.liberty[g?.top] ?? [];
@@ -610,54 +605,51 @@ export default class Sidebar extends View {
     // A detached HEAD has no branch to name: its line is only the status, and only when there is one.
     const detached = g?.branch === "(detached)";
     const marks = g?.st ? statusMarks(g.st) : "";
-    const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks));
+    const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks)) && !folded;
     const mrEntry = g ? this.mrs[g.top] : null;
     const mr = !folded && g && mrEntry?.branch === g.branch ? mrEntry.mr : null;
     const mrStyle = mr ? mrLook(mr.status) : null;
     // The Jira key in the branch name (feature/ZLPRODEV-3349-...), if it has one.
     const jira = this.jiraUrl && g && !folded && !detached ? JIRA_KEY.exec(g.branch)?.[0] : null;
     const db = g && !folded ? this.dbs[g.top] : null;
-    const header = h_flex().h(30).gap(9).items_center()
-      .when(away, (el) => el.child(iconCell(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim))))
-      .when(!away, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
-      .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_medium().text_color(t.foreground).child(w.name))
-      .child(g ? this.gitTail(g, away, w.name, t) : div().flex_1())
-      .when(hot && !away, (el) => el.child(this.control(t, `space-add-${w.id}`, svg(`${ICONS}/plus.svg`).size(12), () => {
+    const header = h_flex().relative().h(30).gap(9).items_center()
+      // A worktree's marker is its space's avatar color: it belongs to that space.
+      .when(away, (el) => el.pl(20).child(div().absolute().left(6).top(12).size(6).rounded(2).bg(fill)))
+      .when(space, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
+      .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_medium().text_color(t.dim).child(w.name))
+      .child(space && g ? this.gitTail(g, w.name, t) : div().flex_1())
+      .when(hot && space, (el) => el.child(this.control(t, `space-add-${w.id}`, svg(`${ICONS}/plus.svg`).size(12), () => {
         if (!w.active) run("space.select", { id: w.id });
         openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
       })))
       .when(folded && w.status && w.status !== "idle", (el) => el.child(status(t, w.status)))
       .when(hot || folded, (el) => el.child(this.control(t, `space-fold-${w.id}`,
-        svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(11), (cx) => this.fold(w.id, cx))));
+        svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(15), (cx) => this.fold(w.id, cx))));
+    // A click on the plain info rows (branch, DB) is not a click on the space or worktree: it must not select or fold it.
+    const keep = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => cx.stop_propagation());
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(PAD)
       .mt(i === 0 ? 0 : 4)
       .flex_none()
-      .rounded(8)
-      .hover((s) => s.bg(t.hover))
+      .rounded(10)
       .on_hover((on, cx) => {
         this.hover(w.id)(on, cx);
         if (!on && this.drag?.id === w.id) this.drag.moved = true; // the pointer left the pressed header: dragging
       })
-      .when(!away && this.drag?.id === w.id && this.drag.moved, (el) => el.opacity(0.5))
+      .when(space && this.drag?.id === w.id && this.drag.moved, (el) => el.opacity(0.5))
       // A press on a space header may start a drag; a click is a press and release on it. The drop is the zones'.
-      .on_mouse_down("left", () => { if (!away) this.drag = { id: w.id, moved: false }; })
-      .on_click((_e, cx) => {
-        if (away || w.active) this.fold(w.id, cx);
-        else run("space.select", { id: w.id });
-      })
+      .on_mouse_down("left", () => { if (space) this.drag = { id: w.id, moved: false }; })
+      .on_click((_e, cx) => this.fold(w.id, cx))
       .on_mouse_down("right", () => away
         ? openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { folder: g.top, machine: w.machine, action: "open" } })
         : openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } }))
-      // A worktree's icon sits under the tab icons above it.
-      .when(away, (el) => el.pl(TREE_X))
       .child(header)
       // Under the name: its git (branch, status on the right), aligned with the name.
       .when(gitLine || servers.length > 0 || Boolean(mr) || Boolean(db) || Boolean(jira), (el) => el.pb(4))
       .when(gitLine, (el) => el.child(
-        infoRow(t, away)
+        keep(infoRow(t).id(`info-branch-${w.id}`))
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
             .when(!detached, (b) => b
               .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
@@ -665,7 +657,7 @@ export default class Sidebar extends View {
           .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))))
       // The branch's Jira ticket: click opens it.
       .when(Boolean(jira), (el) => el.child(
-        infoRow(t, away).id(`jira-${w.id}`)
+        infoRow(t).id(`jira-${w.id}`)
           .tooltip(`Open ${this.jiraUrl}/browse/${jira}`)
           .cursor_pointer()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -674,7 +666,7 @@ export default class Sidebar extends View {
           .child(div().min_w(0).truncate().child(jira))))
       // The branch's open MR: its number and its pipeline's status; click opens it in GitLab.
       .when(Boolean(mr), (el) => el.child(
-        infoRow(t, away).id(`mr-${w.id}`)
+        infoRow(t).id(`mr-${w.id}`)
           .tooltip([`Open ${mr.url}`, mr.status && `${mrStyle.mark} ${mr.status}`, mr.conflicts && "has conflicts", mr.unresolved > 0 && `${mr.unresolved} unresolved threads`].filter(Boolean).join(", "))
           .cursor_pointer()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -690,13 +682,13 @@ export default class Sidebar extends View {
           .when(mr.unresolved > 0, (r) => r.child(h_flex().flex_none().gap(4).items_center().text_color(t.ansi3).child(String(mr.unresolved)).child(svg("mods/pe-sidebar/comment.svg").size(11).flex_none().text_color(t.ansi3))))))
       // The checkout's branch database: its name, nothing to click.
       .when(Boolean(db), (el) => el.child(
-        infoRow(t, away).id(`db-${w.id}`)
+        keep(infoRow(t).id(`db-${w.id}`))
           .tooltip("Branch database")
           .child(iconCell(svg("mods/pe-sidebar/db.svg").size(11).flex_none()))
           .child(div().min_w(0).truncate().child(db))))
       // One line per running Liberty of this checkout: its port; click opens the SPA.
       .when(servers.length > 0, (el) => el.child(
-        v_flex().children(servers.map((p) => infoRow(t, away).id(`liberty-${w.id}-${p.port}`)
+        v_flex().children(servers.map((p) => infoRow(t).id(`liberty-${w.id}-${p.port}`)
           .tooltip(`Open ${p.url}`)
           .cursor_pointer()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -719,23 +711,32 @@ export default class Sidebar extends View {
     const repos = [...groups.values()].filter((x) => x.g).sort((a, b) => Number(a.g.linked) - Number(b.g.linked));
     const own = repos.length === 1 || repos[0]?.g.linked === false ? repos[0] : null;
     const others = repos.filter((x) => x !== own);
+    // A checkout's heading and tabs sit in one block. The block
+    // is one child of the list, so the scroll-into-view index of a tab inside it is the block's.
     const heading = ({ g, tabs }) => {
+      const start = ctx.index;
+      const before = this.activeAt;
       ctx.index += 1;
       const key = `away-${w.id}-${g.top}`;
-      const row = this.spaceRow({ w: { id: key, name: base(g.top), active: false, status: null, machine: w.machine }, i: 1, g, away: true }, t);
-      return this.folded.has(key) ? [row] : [row, ...this.tabRows(w, true, t, ctx, tabs)];
+      const row = this.spaceRow({ w: { id: key, name: base(g.top), active: false, status: null, machine: w.machine }, i: 0, g, away: true, parent: w.id }, t);
+      const rows = this.folded.has(key) ? [row] : [row, ...this.tabRows(w, t, ctx, tabs)];
+      if (this.activeAt !== before) this.activeAt = start;
+      ctx.index = start + 1;
+      return [v_flex().id(`group-${key}`).flex_none().mt(6).mb(2).children(rows)];
     };
     // No headings: the tabs keep the order they were opened in.
     const here = others.length ? [...(groups.get("")?.tabs ?? []), ...(own?.tabs ?? [])] : (w.tabs ?? []);
     return {
       g: own?.g ?? (repos.length ? null : this.git[where(w, ps)] ?? null),
-      rows: this.folded.has(w.id) ? [] : [...this.tabRows(w, false, t, ctx, here), ...others.flatMap(heading)],
+      rows: this.folded.has(w.id) ? [] : [...this.tabRows(w, t, ctx, here), ...others.flatMap(heading)],
     };
   }
 
   // One row per tab, named after its agent or program, with its sub-agents under it.
-  tabRows(w, nested, t, ctx, tabs) {
+  tabRows(w, t, ctx, tabs) {
     const { leads, byPane, listed, all, f, order } = ctx;
+    // macOS: the selection is the accent color while the window is in front, gray otherwise.
+    const selFill = window()?.active ? t.selected : t.hover;
     return tabs.flatMap((tab) => {
       const lead = leads.get(tab.id);
       const on = w.active && tab.active;
@@ -750,7 +751,7 @@ export default class Sidebar extends View {
       const info = ctx.work[lead?.terminal];
       const used = info?.context;
       const effort = info?.effort && info.effort !== "medium" ? info.effort : null;
-      const indent = tabX(nested); // under the tab's icon; the name starts 24 further
+      const indent = TAB_X; // under the tab's icon; the name starts 24 further
       const foldKey = `kids-${lead?.terminal}`;
       const open = !this.folded.has(foldKey);
       const showing = on && lead && f?.pane === lead.pane ? f.shown : null;
@@ -768,10 +769,9 @@ export default class Sidebar extends View {
       const row = v_flex()
         .id(`tab-${tab.id}`)
         .flex_none()
-        .rounded(8)
+        .rounded(10)
         .cursor_pointer()
-        .when(on && !showing, (el) => el.bg(t.selected))
-        .hover((s) => s.bg(t.hover))
+        .when(on && !showing, (el) => el.bg(selFill))
         .on_hover(this.hover(tab.id))
         .on_click(() => {
           if (!lead) return select();
@@ -780,12 +780,12 @@ export default class Sidebar extends View {
           run("pane.focus", { pane: lead.pane });
         })
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: w.id } } }))
-        .child(h_flex().h(28).pl(indent).pr(8).gap(8).items_center()
+        .child(h_flex().h(32).pl(indent).pr(8).gap(8).items_center()
           .child(iconCell(tabIcon(lead?.program, sudo, t)))
-          .child(div().id(`tab-title-${tab.id}`).flex_1().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).tooltip(full).child(name))
+          .child(div().id(`tab-title-${tab.id}`).flex_1().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).when(on && !showing, (el) => el.font_semibold()).tooltip(full).child(name))
           .children(usageChips(t, `ctx-${tab.id}`, effort, used, "Context used"))
           .when(count > 0 && (hot || !open), (el) => el.child(this.control(t, `fold-${tab.id}`,
-            h_flex().gap(3).items_center().child(svg(`${ICONS}/chevron-${open ? "down" : "right"}.svg`).size(11)).when(!open, (el) => el.child(String(count))),
+            h_flex().gap(3).items_center().child(svg(`${ICONS}/chevron-${open ? "down" : "right"}.svg`).size(15)).when(!open, (el) => el.child(String(count))),
             (cx) => this.fold(foldKey, cx))))
           .child(status(t, tabMark(this.track, tab))));
       if (!open) return [row];
@@ -797,16 +797,15 @@ export default class Sidebar extends View {
         const kp = icon(k.program, 13, t.foreground);
         return h_flex()
           .id(`sub-${k.address}`)
-          .h(26)
+          .h(28)
           .flex_none()
-          .pl(indent + 6)
+          .pl(indent + LINE_UNDER_ICON)
           .pr(8)
           .items_center()
-          .rounded(8)
+          .rounded(10)
           .text_size(12.5)
           .cursor_pointer()
-          .when(shownHere, (el) => el.bg(t.selected))
-          .hover((s) => s.bg(t.hover))
+          .when(shownHere, (el) => el.bg(selFill))
           .on_click(() => {
             // A kept sub-agent has a pane of its own; the rest show in the tab's lead pane.
             const own = ctx.paneOf.get(k.address);
@@ -814,14 +813,13 @@ export default class Sidebar extends View {
             select();
             run("terminal.show", { terminal: k.address, pane: lead.pane });
           })
-          .children(s.lines.map((l) => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
-            .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
-            .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6))))
+          .children(s.lines.map((l) => div().w(9).h(28).mr(4).flex_none()
+            .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))))
           .when(Boolean(kp), (el) => el.child(div().mr(7).child(kp)))
-          .child(div().id(`sub-title-${k.address}`).flex_1().min_w(0).truncate().text_color(shownHere ? t.foreground : t.muted).tooltip(kidTitle(k)).child(kidTitle(k)))
+          .child(div().id(`sub-title-${k.address}`).flex_1().min_w(0).truncate().text_color(shownHere ? t.foreground : t.muted).when(shownHere, (el) => el.font_semibold()).tooltip(kidTitle(k)).child(kidTitle(k)))
           .child(div().ml(8).child(status(t, kidStatus(k, listed))));
       });
-      return [row, ...subs, ...work.map((x, i) => { ctx.index += 1; return this.workRow(t, x, [i === work.length - 1 ? "└" : "├"], nested); })];
+      return [row, ...subs, ...work.map((x, i) => { ctx.index += 1; return this.workRow(t, x, [i === work.length - 1 ? "└" : "├"]); })];
     });
   }
 
@@ -876,7 +874,7 @@ export default class Sidebar extends View {
     this.activeAt = -1;
     const list = sp.flatMap((w, i) => {
       // Above each space, a drop zone: its line separates it from the one before, and the first has only a small gap.
-      const zone = this.dropZone(t, w.id, i === 0 ? { gap: 6, line: 2, rest: false } : { gap: 13, line: 8, rest: true });
+      const zone = this.dropZone(t, w.id, i === 0 ? { gap: 6, line: 2, rest: false } : { gap: 22, line: 10, rest: true });
       ctx.index += 2; // the drop zone and the space row: the scroll-into-view index counts every child of the list
       const { g, rows } = this.spaceTabs(w, t, ctx, ps);
       return [zone, this.spaceRow({ w, i, g, away: false }, t), ...rows];
@@ -888,7 +886,7 @@ export default class Sidebar extends View {
       this.revealed = active;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    return v_flex().id("pe-list").size_full().min_h(0).bg(t.chrome).text_size(13).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+    return v_flex().id("pe-list").size_full().min_h(0).bg(t.chrome).text_size(13).px(10).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
       .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
       // Wherever a drag is released (over a terminal, outside the window), it is over: a moment later, so a zone's own
       // release handler, which acts on it, runs first whatever order the two are called in.
