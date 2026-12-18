@@ -1,4 +1,5 @@
 {
+  "autoContinueAtUsageLimit" : false,
   "disableDeepLinkRegistration" : "disable",
   "enabledPlugins" : {
     "mattpocock-skills@claude-plugins-official" : true,
@@ -31,5 +32,6 @@
     ]
   },
   "preferredNotifChannel" : "notifications_disabled",
+  "switchModelsOnFlag" : true,
   "theme" : "auto"
 }
