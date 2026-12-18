@@ -667,7 +667,11 @@ export default class Sidebar extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(mr.url); })
           .child(iconCell(svg("mods/pe-sidebar/gitlab.svg").size(11).flex_none()))
           .child(div().min_w(0).truncate().child(`!${mr.iid}${mr.draft ? " draft" : ""}`))
-          .when(Boolean(mr.status), (r) => r.child(div().flex_none().text_color(t[mrStyle.color]).child(`${mrStyle.mark} ${mr.status}`)))
+          .when(Boolean(mr.status), (r) => r.child(div().id(`pipeline-${w.id}`).flex_none().text_color(t[mrStyle.color])
+            .tooltip(`Open pipeline ${mr.pipelineUrl ?? mr.url}`)
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(mr.pipelineUrl ?? mr.url); })
+            .child(`${mrStyle.mark} ${mr.status}`)))
           .when(mr.conflicts, (r) => r.child(div().flex_none().text_color(t.ansi1).child("conflicts")))
           .when(mr.unresolved > 0, (r) => r.child(h_flex().flex_none().gap(4).items_center().text_color(t.ansi3).child(String(mr.unresolved)).child(svg("mods/pe-sidebar/comment.svg").size(11).flex_none().text_color(t.ansi3))))))
       // The checkout's branch database: its name, nothing to click.

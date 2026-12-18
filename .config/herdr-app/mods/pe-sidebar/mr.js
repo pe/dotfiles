@@ -13,7 +13,7 @@ async function unresolved(cwd, iid) {
   return list.filter((d) => d.notes?.some((n) => n.resolvable && !n.resolved)).length;
 }
 
-// The open MR of `branch` in `cwd`'s repo: { iid, url, draft, status, conflicts, unresolved } (status: the head pipeline's,
+// The open MR of `branch` in `cwd`'s repo: { iid, url, draft, status, pipelineUrl, conflicts, unresolved } (status: the head pipeline's,
 // or null; unresolved: open threads, or null), null when it has none, undefined when glab failed (GitLab unreachable).
 // The list names the MR, the view has its pipeline; with several open MRs the newest counts.
 export async function mrOf(cwd, branch) {
@@ -28,6 +28,7 @@ export async function mrOf(cwd, branch) {
     url: mr.web_url,
     draft: mr.draft === true,
     status: mr.head_pipeline?.status ?? null,
+    pipelineUrl: mr.head_pipeline?.web_url ?? null,
     conflicts: mr.has_conflicts === true,
     unresolved: open,
   };
