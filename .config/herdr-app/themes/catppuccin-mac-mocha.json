@@ -22,6 +22,7 @@
     "#a6adc8"
   ],
   "colors": {
-    "chrome": "#1e1e1e"
+    "chrome": "#1e1e1e",
+    "selected": "#2f3641"
   }
 }

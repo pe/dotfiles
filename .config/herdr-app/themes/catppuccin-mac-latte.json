@@ -22,6 +22,9 @@
     "#6c6f85"
   ],
   "colors": {
-    "chrome": "#ffffff"
+    "chrome": "#ffffff",
+    "foreground": "#262626",
+    "muted": "#4d4d4d",
+    "selected": "#dbe6fd"
   }
 }
