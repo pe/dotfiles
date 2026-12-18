@@ -2,7 +2,8 @@
 // sub-agents (`hc run`) and what a Claude Code there runs beside its turn: subagents,
 // background commands, scheduled prompts (hook.py's labels); on the tab, a line for its agent
 // (model, effort unless medium, context used); on the space, a line of its folder's git
-// (branch, and status as starship's). Sets the window's title to "Herdr · space · session". Click to
+// (branch, and status as starship's), the branch's open merge request (number, pipeline, conflicts, unresolved
+// threads: mr.js) and its running Liberty. Sets the window's title to "Herdr · space · session". Click to
 // show, right-click for its menu, drag a space to reorder. Inside a space, tabs working in
 // different checkouts of a repo (main first, then worktrees) get a heading each, with its git.
 
@@ -11,6 +12,7 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking } from "herdr";
 
 import { scanLiberty } from "./liberty.js";
+import { mrOf, look as mrLook, finished } from "./mr.js";
 import { clean, leadPanes, tabTitle, tabName, tabIcon, icon, tabMark, trackFinished, status } from "./tabs.js";
 
 const ICONS = "mods/workspace-chrome";
@@ -24,6 +26,8 @@ function where(s, ps) {
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
+// What a push, a commit or a branch switch changes in a checkout's git: its MR's pipeline may be a new one.
+const sigOf = (g) => `${g.branch}:${g.ahead}:${g.behind}`;
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
@@ -221,9 +225,11 @@ export default class Sidebar extends View {
     // Folded spaces and folded sub-agent trees, by space id / terminal address.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.liberty = {}; // git toplevel -> the SPA of that checkout's running Liberty (liberty.js)
+    this.mrs = {}; // git toplevel -> { branch, sig, since, at, mr, failed }: the branch's open MR (mr.js), mr null: none
     if (checking()) return;
     this.scanLiberty(cx);
     cx.timer.every(4000, (cx) => window()?.active && this.scanLiberty(cx));
+    cx.timer.every(20000, (cx) => this.scanMr(cx));
     // The only clock: what runs out by itself (a monitor's time, a wakeup), rows' ages and the
     // git fallback (see `due`) move on without a change in Herdr's data. Everything else
     // follows render, which Herdr reruns when spaces, panes or terminals change.
@@ -249,6 +255,44 @@ export default class Sidebar extends View {
         console.warn(`pe-sidebar: Liberty scan failed: ${e}`);
       }
       this.scanning = false;
+    });
+  }
+
+  // The open MR of each checkout shown, looked at again at once when its branch, its commits or its ahead/behind changed
+  // (a push starts a pipeline), then every 30s for 2 min. Otherwise every 30s while its pipeline runs or glab failed,
+  // every minute with no MR, every 5 min once its pipeline is finished. The main branches have none. Nothing is shown
+  // when glab can't reach GitLab. Only while the window is in front.
+  scanMr(cx) {
+    if (this.scanningMr || !window()?.active) return;
+    const now = Date.now();
+    const tops = new Map();
+    for (const g of Object.values(this.git)) if (g && g.branch !== "(detached)" && !/^(develop|main|master)$/.test(g.branch)) tops.set(g.top, g);
+    for (const top of Object.keys(this.mrs)) if (!tops.has(top)) delete this.mrs[top];
+    const due = [...tops].filter(([top, g]) => {
+      const k = this.mrs[top];
+      const moved = k && now - k.since < 120000;
+      const every = k?.failed || moved || (k?.mr && !finished(k.mr.status)) ? 30000 : k?.mr ? 300000 : 60000;
+      return !k || k.sig !== sigOf(g) || now - k.at > every;
+    });
+    if (!due.length) return;
+    this.scanningMr = true;
+    cx.spawn(async (cx) => {
+      try {
+        let changed = false;
+        await Promise.all(due.map(async ([top, g]) => {
+          const found = await mrOf(top, g.branch);
+          const prev = this.mrs[top];
+          // glab failed (GitLab unreachable): no MR shown, tried again soon.
+          const mr = found ?? null;
+          const sig = sigOf(g);
+          if (JSON.stringify(prev?.mr) !== JSON.stringify(mr) || prev?.branch !== g.branch) changed = true;
+          this.mrs[top] = { branch: g.branch, sig, since: prev && prev.sig !== sig ? Date.now() : (prev?.since ?? 0), at: Date.now(), mr, failed: found === undefined };
+        }));
+        if (changed) cx.notify();
+      } catch (e) {
+        console.warn(`pe-sidebar: MR scan failed: ${e}`);
+      }
+      this.scanningMr = false;
     });
   }
 
@@ -337,6 +381,7 @@ export default class Sidebar extends View {
     if (checking()) return;
     const due = this.due(Date.now(), sp, ps);
     if (due.size) this.refreshGit(due, cx);
+    this.scanMr(cx);
   }
 
   // Places whose git could have changed: new ones (a new space, a cd), where a
@@ -539,6 +584,9 @@ export default class Sidebar extends View {
     const detached = g?.branch === "(detached)";
     const marks = g?.st ? statusMarks(g.st) : "";
     const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks));
+    const mrEntry = g ? this.mrs[g.top] : null;
+    const mr = !folded && g && mrEntry?.branch === g.branch ? mrEntry.mr : null;
+    const mrStyle = mr ? mrLook(mr.status) : null;
     const header = h_flex().h(30).gap(9).items_center()
       .when(away, (el) => el.child(iconCell(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim))))
       .when(!away, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
@@ -577,7 +625,7 @@ export default class Sidebar extends View {
       .when(away, (el) => el.pl(TREE_X))
       .child(header)
       // Under the name: its git (branch, status on the right), aligned with the name.
-      .when(gitLine || servers.length > 0, (el) => el.pb(4))
+      .when(gitLine || servers.length > 0 || Boolean(mr), (el) => el.pb(4))
       .when(gitLine, (el) => el.child(
         infoRow(t, away)
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
@@ -585,6 +633,18 @@ export default class Sidebar extends View {
               .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
               .child(div().min_w(0).truncate().child(g.branch))))
           .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))))
+      // The branch's open MR: its number and its pipeline's status; click opens it in GitLab.
+      .when(Boolean(mr), (el) => el.child(
+        infoRow(t, away).id(`mr-${w.id}`)
+          .tooltip([`Open ${mr.url}`, mr.status && `${mrStyle.mark} ${mr.status}`, mr.conflicts && "has conflicts", mr.unresolved > 0 && `${mr.unresolved} unresolved threads`].filter(Boolean).join(", "))
+          .cursor_pointer()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(mr.url); })
+          .child(iconCell(svg("mods/pe-sidebar/gitlab.svg").size(11).flex_none()))
+          .child(div().min_w(0).truncate().child(`!${mr.iid}${mr.draft ? " draft" : ""}`))
+          .when(Boolean(mr.status), (r) => r.child(div().flex_none().text_color(t[mrStyle.color]).child(`${mrStyle.mark} ${mr.status}`)))
+          .when(mr.conflicts, (r) => r.child(div().flex_none().text_color(t.ansi1).child("conflicts")))
+          .when(mr.unresolved > 0, (r) => r.child(h_flex().flex_none().gap(4).items_center().text_color(t.ansi3).child(String(mr.unresolved)).child(svg("mods/pe-sidebar/comment.svg").size(11).flex_none().text_color(t.ansi3))))))
       // One line per running Liberty of this checkout: its port; click opens the SPA.
       .when(servers.length > 0, (el) => el.child(
         v_flex().children(servers.map((p) => infoRow(t, away).id(`liberty-${w.id}-${p.port}`)
