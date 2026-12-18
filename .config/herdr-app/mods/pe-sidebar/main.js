@@ -3,15 +3,17 @@
 // background commands, scheduled prompts (hook.py's labels); on the tab, a line for its agent
 // (model, effort unless medium, context used); on the space, a line of its folder's git
 // (branch, and status as starship's), the branch's open merge request (number, pipeline, conflicts, unresolved
-// threads: mr.js) and its running Liberty. Sets the window's title to "Herdr · space · session". Click to
-// show, right-click for its menu, drag a space to reorder. Inside a space, tabs working in
-// different checkouts of a repo (main first, then worktrees) get a heading each, with its git.
+// threads: mr.js), its branch database (db.js) and its running Liberty. Sets the window's title to
+// "Herdr · space · session". Click to show, right-click for its menu, drag a space to reorder. Inside a
+// space, tabs working in different checkouts of a repo (main first, then worktrees) get a heading each,
+// with its git.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking } from "herdr";
 
 import { scanLiberty } from "./liberty.js";
+import { scanDb } from "./db.js";
 import { mrOf, look as mrLook, finished } from "./mr.js";
 import { clean, leadPanes, tabTitle, tabName, tabIcon, icon, tabMark, trackFinished, status } from "./tabs.js";
 
@@ -225,10 +227,15 @@ export default class Sidebar extends View {
     // Folded spaces and folded sub-agent trees, by space id / terminal address.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.liberty = {}; // git toplevel -> the SPA of that checkout's running Liberty (liberty.js)
+    this.dbs = {}; // git toplevel -> the checkout's PDB service (db.js)
     this.mrs = {}; // git toplevel -> { branch, sig, since, at, mr, failed }: the branch's open MR (mr.js), mr null: none
     if (checking()) return;
     this.scanLiberty(cx);
-    cx.timer.every(4000, (cx) => window()?.active && this.scanLiberty(cx));
+    cx.timer.every(4000, (cx) => {
+      if (!window()?.active) return;
+      this.scanLiberty(cx);
+      this.scanDb(cx);
+    });
     cx.timer.every(20000, (cx) => this.scanMr(cx));
     // The only clock: what runs out by itself (a monitor's time, a wakeup), rows' ages and the
     // git fallback (see `due`) move on without a change in Herdr's data. Everything else
@@ -255,6 +262,21 @@ export default class Sidebar extends View {
         console.warn(`pe-sidebar: Liberty scan failed: ${e}`);
       }
       this.scanning = false;
+    });
+  }
+
+  // The PDB of every checkout shown, read from its .mvn/maven.config.
+  scanDb(cx) {
+    if (this.scanningDb) return;
+    this.scanningDb = true;
+    cx.spawn(async (cx) => {
+      try {
+        const next = await scanDb([...new Set(Object.values(this.git).filter(Boolean).map((g) => g.top))]);
+        if (JSON.stringify(next) !== JSON.stringify(this.dbs)) { this.dbs = next; cx.notify(); }
+      } catch (e) {
+        console.warn(`pe-sidebar: DB scan failed: ${e}`);
+      }
+      this.scanningDb = false;
     });
   }
 
@@ -443,6 +465,8 @@ export default class Sidebar extends View {
         }));
       }
       this.refreshing = false;
+      // A new checkout is known now: its PDB is read without waiting for the timer.
+      this.scanDb(cx);
       cx.notify();
     });
   }
@@ -587,6 +611,7 @@ export default class Sidebar extends View {
     const mrEntry = g ? this.mrs[g.top] : null;
     const mr = !folded && g && mrEntry?.branch === g.branch ? mrEntry.mr : null;
     const mrStyle = mr ? mrLook(mr.status) : null;
+    const db = g && !folded ? this.dbs[g.top] : null;
     const header = h_flex().h(30).gap(9).items_center()
       .when(away, (el) => el.child(iconCell(svg("mods/pe-sidebar/worktree.svg").size(13).flex_none().text_color(t.dim))))
       .when(!away, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
@@ -625,7 +650,7 @@ export default class Sidebar extends View {
       .when(away, (el) => el.pl(TREE_X))
       .child(header)
       // Under the name: its git (branch, status on the right), aligned with the name.
-      .when(gitLine || servers.length > 0 || Boolean(mr), (el) => el.pb(4))
+      .when(gitLine || servers.length > 0 || Boolean(mr) || Boolean(db), (el) => el.pb(4))
       .when(gitLine, (el) => el.child(
         infoRow(t, away)
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
@@ -645,6 +670,12 @@ export default class Sidebar extends View {
           .when(Boolean(mr.status), (r) => r.child(div().flex_none().text_color(t[mrStyle.color]).child(`${mrStyle.mark} ${mr.status}`)))
           .when(mr.conflicts, (r) => r.child(div().flex_none().text_color(t.ansi1).child("conflicts")))
           .when(mr.unresolved > 0, (r) => r.child(h_flex().flex_none().gap(4).items_center().text_color(t.ansi3).child(String(mr.unresolved)).child(svg("mods/pe-sidebar/comment.svg").size(11).flex_none().text_color(t.ansi3))))))
+      // The checkout's branch database: its name, nothing to click.
+      .when(Boolean(db), (el) => el.child(
+        infoRow(t, away).id(`db-${w.id}`)
+          .tooltip("Branch database")
+          .child(iconCell(svg("mods/pe-sidebar/db.svg").size(11).flex_none()))
+          .child(div().min_w(0).truncate().child(db))))
       // One line per running Liberty of this checkout: its port; click opens the SPA.
       .when(servers.length > 0, (el) => el.child(
         v_flex().children(servers.map((p) => infoRow(t, away).id(`liberty-${w.id}-${p.port}`)
