@@ -6,6 +6,7 @@
   "preview": "layouts/pe.svg",
   "background": "chrome",
   "terminal_padding": [14, 8],
+  "gap": 8,
   "children": [
     {
       "id": "sidebar",
@@ -37,7 +38,7 @@
     {
       "id": "work",
       "type": "column",
-      "padding": 8,
+      "padding": [8, 0],
       "children": [
         {
           "id": "topbar",
@@ -102,7 +103,8 @@
                   ]
                 }
               ]
-            }
+            },
+            { "id": "right-margin", "type": "row", "size": { "px": 4 }, "min": 4, "max": 4, "children": [] }
           ]
         }
       ]
