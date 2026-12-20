@@ -4,13 +4,12 @@
 // (model, effort unless medium, context used); on the space, a line of its folder's git
 // (branch, and status as starship's), the branch's open merge request (number, pipeline, conflicts, unresolved
 // threads: mr.js), its branch database (db.js) and its running Liberty. Sets the window's title to
-// "Herdr · space · session". Click to show, right-click for its menu, drag a space to reorder. Inside a
-// space, tabs working in different checkouts of a repo (main first, then worktrees) get a heading each,
-// with its git.
+// "Herdr · space · session". Click to show, right-click for its menu, drag a space to reorder. One space
+// per checkout: worktrees are spaces of their own, not headings inside one.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking, home, readTextFile } from "herdr";
+import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking, home, readTextFile, nextCommand } from "herdr";
 
 import { scanLiberty } from "./liberty.js";
 import { scanDb } from "./db.js";
@@ -146,10 +145,6 @@ const usageChips = (t, id, effort, used, tip, ml = 0) => [
     .tooltip(tip).child(`${used}%`),
 ].filter(Boolean);
 
-// What a stored color name looks like on an avatar (the same in every mod
-// that draws space avatars): one strong color per hue, light and dark alike.
-const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
-
 // A sub-agent's name: the one it was given, else its own title, else its program.
 const kidTitle = (k) => k.name || clean(k.title) || k.template || k.program?.name || k.address;
 
@@ -192,21 +187,21 @@ function duration(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-// Where things start, in px. Rows have PAD at their sides. A space's or worktree's info lines (branch, MR, DB, ports) hang from
-// a guide line under its avatar or marker; the text starts INFO_X from the row edge either way. Tabs start at TAB_X.
+// Where things start, in px. Rows have PAD at their sides. A space's info lines (branch, MR, DB, ports) hang from
+// a guide line under its mark; the text starts INFO_X from the row edge either way. Tabs start at TAB_X.
 const PAD = 8;
 const INFO_X = 20.5;
-const GUIDE_X = 8; // left edge of the guide line: centred under a space avatar and a worktree marker
+const GUIDE_X = 8; // left edge of the guide line: centred under a space's mark
 const TAB_X = 9;
 const LINE_UNDER_ICON = 7.25; // from the tab icon cell edge to the left edge of a 1.5px line centred under a 16px cell
 // The 16px cell an icon sits in.
 const iconCell = (icon) => h_flex().w(16).flex_none().justify_center().child(icon);
-// A space's or worktree's info lines: indented, dim, small, hanging from a thin guide line. The line is each row's left border, so the rows join up.
+// A space's info lines: indented, dim, small, hanging from a thin guide line. The line is each row's left border, so the rows join up.
 const infoRow = (t) => h_flex().h(17).ml(GUIDE_X).pl(INFO_X - GUIDE_X - 1.5).border_l(1.5).border_color(t.input).gap(8).items_center().text_size(11).text_color(t.dim);
 
 export default class Sidebar extends View {
   init(_props, cx) {
-    this.git = {}; // where() or a tab's folder -> { name, branch, ahead, behind, repo, linked, st }, null: not a repo
+    this.git = {}; // where() or a tab's folder -> { name, branch, ahead, behind, repo, top, st }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.pending = new Set(); // where()s to look at next
     this.busy = {}; // pane -> an agent working or a program in front of its shell
@@ -228,6 +223,18 @@ export default class Sidebar extends View {
     this.mrs = {}; // git toplevel -> { branch, sig, since, at, mr, failed }: the branch's open MR (mr.js), mr null: none
     this.jiraUrl = null; // from ~/.jira_url (untracked), read with each branch lookup (check); without it no Jira line
     if (checking()) return;
+    // cmd-o (keys.json, layout:pe): open one of the repo's checkouts as a space.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const cmd = await nextCommand();
+        const n = /^tab([1-9])$/.exec(cmd)?.[1];
+        if (n) { this.goTo(Number(n)); continue; }
+        if (cmd !== "open") continue;
+        const space = spaces().find((s) => s.active);
+        openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480,
+          props: { space: space?.id, folder: panes().find((p) => p.focused)?.cwd, action: "open" } });
+      }
+    });
     this.scanLiberty(cx);
     cx.timer.every(4000, (cx) => {
       if (!window()?.active) return;
@@ -242,6 +249,26 @@ export default class Sidebar extends View {
       await this.reapEnded().catch(() => {});
       cx.notify();
     });
+  }
+
+  // cmd-1..9 (keys.json, layout:pe): the nth tab as the list shows them, across all spaces; the tabs of a folded space
+  // are not shown, so they have no number. Does what a click on the tab's row does.
+  goTo(n) {
+    const sp = spaces();
+    const tabs = sp.flatMap((w) => (this.folded.has(w.id) ? [] : (w.tabs ?? []).map((tab) => ({ w, tab }))));
+    const hit = tabs[n - 1];
+    if (!hit) return;
+    const { w, tab } = hit;
+    const lead = leadPanes(panes()).get(tab.id);
+    if (!lead) {
+      if (!w.active) run("space.select", { id: w.id });
+      if (!tab.active) run("tab.select", { id: tab.id });
+      return;
+    }
+    const f = focused();
+    // A sub-agent shown in the lead pane goes back to the pane's own terminal.
+    if (f?.pane === lead.pane && f.shown) run("terminal.show", { pane: lead.pane });
+    run("pane.focus", { pane: lead.pane });
   }
 
   // The Liberty of every checkout something works in (a space's folder or any pane's), if one is running.
@@ -491,7 +518,7 @@ export default class Sidebar extends View {
       );
       const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      this.git[cwd] = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo, top, linked: repo !== `${top}/.git`, st: status.code === 0 ? parseStatus(status.stdout) : null };
+      this.git[cwd] = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo, top, st: status.code === 0 ? parseStatus(status.stdout) : null };
       this.jiraUrl = (await readTextFile(`${home()}/.jira_url`).catch(() => null))?.trim().replace(/\/+$/, "") || null;
       this.watch(repo, cx);
     } catch {
@@ -567,9 +594,8 @@ export default class Sidebar extends View {
   }
 
   // The place between two spaces where a dragged one can be dropped: before space `key`, or "end" after the last.
-  // `gap`: its height; `line`: where its line sits in it; `rest`: whether the line shows when nothing is dragged
-  // (the separator between spaces). The line turns into the accent bar while the pointer is on the zone.
-  dropZone(t, key, { gap, line, rest }) {
+  // `gap`: its height. A 2px accent bar, centred in it, shows while the pointer is on the zone.
+  dropZone(t, key, gap) {
     const hot = this.drag !== null && this.zone === key && this.dropTarget(key) !== null;
     const enter = (cx) => {
       if (!this.drag || this.zone === key) return;
@@ -591,14 +617,13 @@ export default class Sidebar extends View {
         if (to !== null) run("space.move", { id, index: to });
         cx.notify();
       })
-      .when(rest || hot, (el) => el.child(div().absolute().left(8).right(8).top(line).h(hot ? 2 : 1).bg(hot ? t.accent : t.input)));
+      .when(hot, (el) => el.child(div().absolute().left(8).right(8).top((gap - 2) / 2).h(2).bg(t.accent)));
   }
 
-  // `away`: the heading of a further checkout inside a space (worktree look): no avatar, add button, repo name, drag or space menu.
-  spaceRow({ w, i, g, away, parent }, t) {
-    const space = !away;
-    const color = (shared("space.colors") ?? {})[parent ?? w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+  spaceRow({ w, g }, t) {
+    const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
+    // The space's mark is a dot in its color, as in Herdr's own list with space marks set to "color": the theme's color.
+    const fill = color.startsWith("#") ? color : (t[color] ?? t.ansi6);
     const folded = this.folded.has(w.id);
     const servers = folded ? [] : this.liberty[g?.top] ?? [];
     const hot = this.hovered === w.id;
@@ -612,45 +637,40 @@ export default class Sidebar extends View {
     // The Jira key in the branch name (feature/ZLPRODEV-3349-...), if it has one.
     const jira = this.jiraUrl && g && !folded && !detached ? JIRA_KEY.exec(g.branch)?.[0] : null;
     const db = g && !folded ? this.dbs[g.top] : null;
-    const header = h_flex().relative().h(30).gap(9).items_center()
-      // A worktree's marker is its space's avatar color: it belongs to that space.
-      .when(away, (el) => el.pl(20).child(div().absolute().left(6).top(12).size(6).rounded(2).bg(fill)))
-      .when(space, (el) => el.child(h_flex().size(18).flex_none().rounded(5).bg(fill).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")))
-      .child(div().flex_initial().min_w(SIDE_MIN).truncate().font_medium().text_color(t.dim).child(w.name))
-      .child(space && g ? this.gitTail(g, w.name, t) : div().flex_1())
-      .when(hot && space, (el) => el.child(this.control(t, `space-add-${w.id}`, svg(`${ICONS}/plus.svg`).size(12), () => {
+    const header = h_flex().relative().h(28).gap(9).items_center()
+      .child(h_flex().w(18).flex_none().items_center().justify_center().child(div().size(9).rounded(3).bg(fill)))
+      .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).font_semibold().text_color(t.dim).child(w.name))
+      .child(g ? this.gitTail(g, w.name, t) : div().flex_1())
+      .when(hot, (el) => el.child(this.control(t, `space-add-${w.id}`, svg(`${ICONS}/plus.svg`).size(12), () => {
         if (!w.active) run("space.select", { id: w.id });
         openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
       })))
       .when(folded && w.status && w.status !== "idle", (el) => el.child(status(t, w.status)))
       .when(hot || folded, (el) => el.child(this.control(t, `space-fold-${w.id}`,
         svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(15), (cx) => this.fold(w.id, cx))));
-    // A click on the plain info rows (branch, DB) is not a click on the space or worktree: it must not select or fold it.
+    // A click on the plain info rows (branch, DB) is not a click on the space: it must not select or fold it.
     const keep = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => cx.stop_propagation());
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(PAD)
-      .mt(i === 0 ? 0 : 4)
       .flex_none()
       .rounded(10)
       .on_hover((on, cx) => {
         this.hover(w.id)(on, cx);
         if (!on && this.drag?.id === w.id) this.drag.moved = true; // the pointer left the pressed header: dragging
       })
-      .when(space && this.drag?.id === w.id && this.drag.moved, (el) => el.opacity(0.5))
+      .when(this.drag?.id === w.id && this.drag.moved, (el) => el.opacity(0.5))
       // A press on a space header may start a drag; a click is a press and release on it. The drop is the zones'.
-      .on_mouse_down("left", () => { if (space) this.drag = { id: w.id, moved: false }; })
+      .on_mouse_down("left", () => { this.drag = { id: w.id, moved: false }; })
       .on_click((_e, cx) => this.fold(w.id, cx))
-      .on_mouse_down("right", () => away
-        ? openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { folder: g.top, machine: w.machine, action: "open" } })
-        : openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } }))
+      .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } }))
       .child(header)
       // Under the name: its git (branch, status on the right), aligned with the name.
       .when(gitLine || servers.length > 0 || Boolean(mr) || Boolean(db) || Boolean(jira), (el) => el.pb(4))
       .when(gitLine, (el) => el.child(
         keep(infoRow(t).id(`info-branch-${w.id}`))
-          .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip(g.linked ? "Branch of a linked worktree" : "Branch")
+          .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip("Branch")
             .when(!detached, (b) => b
               .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
               .child(div().min_w(0).truncate().child(g.branch))))
@@ -695,41 +715,6 @@ export default class Sidebar extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(p.url); })
           .child(iconCell(svg("mods/pe-sidebar/globe.svg").size(11).flex_none()))
           .child(div().min_w(0).truncate().child(String(p.port)))))));
-  }
-
-  // A space's tabs, grouped by the checkout each one's agent works in now: main first, then the
-  // worktrees in tab order. The one checkout, or else the first main checkout, is the space itself:
-  // its git is on the space row (`g`) and its tabs follow it, after the tabs outside any repo. Every
-  // other checkout gets a heading, so only a space row carries a letter badge.
-  spaceTabs(w, t, ctx, ps) {
-    const groups = new Map();
-    for (const tab of w.tabs ?? []) {
-      const g = this.git[ctx.leads.get(tab.id)?.cwd] ?? null;
-      const key = g?.top ?? "";
-      (groups.get(key) ?? groups.set(key, { g, tabs: [] }).get(key)).tabs.push(tab);
-    }
-    const repos = [...groups.values()].filter((x) => x.g).sort((a, b) => Number(a.g.linked) - Number(b.g.linked));
-    const own = repos.length === 1 || repos[0]?.g.linked === false ? repos[0] : null;
-    const others = repos.filter((x) => x !== own);
-    // A checkout's heading and tabs sit in one block. The block
-    // is one child of the list, so the scroll-into-view index of a tab inside it is the block's.
-    const heading = ({ g, tabs }) => {
-      const start = ctx.index;
-      const before = this.activeAt;
-      ctx.index += 1;
-      const key = `away-${w.id}-${g.top}`;
-      const row = this.spaceRow({ w: { id: key, name: base(g.top), active: false, status: null, machine: w.machine }, i: 0, g, away: true, parent: w.id }, t);
-      const rows = this.folded.has(key) ? [row] : [row, ...this.tabRows(w, t, ctx, tabs)];
-      if (this.activeAt !== before) this.activeAt = start;
-      ctx.index = start + 1;
-      return [v_flex().id(`group-${key}`).flex_none().mt(6).mb(2).children(rows)];
-    };
-    // No headings: the tabs keep the order they were opened in.
-    const here = others.length ? [...(groups.get("")?.tabs ?? []), ...(own?.tabs ?? [])] : (w.tabs ?? []);
-    return {
-      g: own?.g ?? (repos.length ? null : this.git[where(w, ps)] ?? null),
-      rows: this.folded.has(w.id) ? [] : [...this.tabRows(w, t, ctx, here), ...others.flatMap(heading)],
-    };
   }
 
   // One row per tab, named after its agent or program, with its sub-agents under it.
@@ -873,11 +858,12 @@ export default class Sidebar extends View {
     };
     this.activeAt = -1;
     const list = sp.flatMap((w, i) => {
-      // Above each space, a drop zone: its line separates it from the one before, and the first has only a small gap.
-      const zone = this.dropZone(t, w.id, i === 0 ? { gap: 6, line: 2, rest: false } : { gap: 22, line: 10, rest: true });
+      // Above each space, a drop zone: the gap between it and the one before; the first has only a small one.
+      const zone = this.dropZone(t, w.id, i === 0 ? 6 : 14);
       ctx.index += 2; // the drop zone and the space row: the scroll-into-view index counts every child of the list
-      const { g, rows } = this.spaceTabs(w, t, ctx, ps);
-      return [zone, this.spaceRow({ w, i, g, away: false }, t), ...rows];
+      const g = this.git[where(w, ps)] ?? null;
+      const rows = this.folded.has(w.id) ? [] : this.tabRows(w, t, ctx, w.tabs ?? []);
+      return [zone, this.spaceRow({ w, g }, t), ...rows];
     });
     setAgentOrder(ctx.order);
     // Bring the shown tab into view when it, or its place in the list, changes.
@@ -894,6 +880,6 @@ export default class Sidebar extends View {
         const drag = this.drag;
         if (drag) cx.timer.after(150, (cx) => { if (this.drag === drag) { this.drag = null; this.zone = null; cx.notify(); } });
       })
-      .children([...list, this.dropZone(t, "end", { gap: 13, line: 4, rest: false })]);
+      .children([...list, this.dropZone(t, "end", 13)]);
   }
 }

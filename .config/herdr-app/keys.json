@@ -71,5 +71,17 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
+  },
+  "layout:pe": {
+    "cmd-o": "pe-sidebar.open",
+    "cmd-1": "pe-sidebar.tab1",
+    "cmd-2": "pe-sidebar.tab2",
+    "cmd-3": "pe-sidebar.tab3",
+    "cmd-4": "pe-sidebar.tab4",
+    "cmd-5": "pe-sidebar.tab5",
+    "cmd-6": "pe-sidebar.tab6",
+    "cmd-7": "pe-sidebar.tab7",
+    "cmd-8": "pe-sidebar.tab8",
+    "cmd-9": "pe-sidebar.tab9"
   }
 }
