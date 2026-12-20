@@ -641,10 +641,6 @@ export default class Sidebar extends View {
       .child(h_flex().w(18).flex_none().items_center().justify_center().child(div().size(9).rounded(3).bg(fill)))
       .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).font_semibold().text_color(t.dim).child(w.name))
       .child(g ? this.gitTail(g, w.name, t) : div().flex_1())
-      .when(hot, (el) => el.child(this.control(t, `space-add-${w.id}`, svg(`${ICONS}/plus.svg`).size(12), () => {
-        if (!w.active) run("space.select", { id: w.id });
-        openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
-      })))
       .when(folded && w.status && w.status !== "idle", (el) => el.child(status(t, w.status)))
       .when(hot || folded, (el) => el.child(this.control(t, `space-fold-${w.id}`,
         svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(15), (cx) => this.fold(w.id, cx))));
