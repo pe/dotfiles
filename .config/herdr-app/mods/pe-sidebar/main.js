@@ -651,7 +651,7 @@ export default class Sidebar extends View {
     const jira = this.jiraUrl && g && !folded && !detached ? JIRA_KEY.exec(g.branch)?.[0] : null;
     const db = g && !folded ? this.dbs[g.top] : null;
     const header = h_flex().relative().h(28).gap(9).items_center()
-      .child(h_flex().w(18).flex_none().items_center().justify_center().child(div().size(9).rounded(3).bg(fill)))
+      .child(h_flex().w(18).flex_none().items_center().justify_center().child(div().size(14).rounded(4).bg(fill)))
       .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).font_semibold().text_color(t.dim).child(w.name))
       .child(g ? this.gitTail(g, w.name, t) : div().flex_1())
       .when(folded && w.status && w.status !== "idle", (el) => el.child(status(t, w.status)))
@@ -840,7 +840,7 @@ export default class Sidebar extends View {
     const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
     let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
     for (const p of sp) {
-      if (kept[p.id] || p.name === "~") continue;
+      if (kept[p.id]) continue;
       const uses = (c) => Object.values(kept).filter((v) => v === c).length;
       kept[p.id] = palette.reduce((best, c) => (uses(c) < uses(best) ? c : best));
       changed = true;
