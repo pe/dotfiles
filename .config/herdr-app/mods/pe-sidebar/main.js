@@ -518,7 +518,20 @@ export default class Sidebar extends View {
       );
       const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      this.git[cwd] = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo, top, st: status.code === 0 ? parseStatus(status.stdout) : null };
+      // Detached, like the prompt: the short hash, and REBASING n/m while a rebase runs.
+      let label = "";
+      if (branch.code !== 0) {
+        const [hash, ...rb] = await both(
+          exec("git", ["rev-parse", "--short", "HEAD"], { cwd }),
+          ...[["rebase-merge/msgnum", "rebase-merge/end"], ["rebase-apply/next", "rebase-apply/last"]].flatMap((f) => f)
+            .map((f) => exec("git", ["rev-parse", "--path-format=absolute", "--git-path", f], { cwd })),
+        );
+        const read = async (r) => r.code === 0 ? (await readTextFile(r.stdout.trim()).catch(() => null))?.trim() : null;
+        const [m, e, n, l] = await Promise.all(rb.map(read));
+        const step = m && e ? `${m}/${e}` : n && l ? `${n}/${l}` : "";
+        label = [hash.code === 0 ? hash.stdout.trim() : "", step ? `REBASING ${step}` : ""].filter(Boolean).join(" ");
+      }
+      this.git[cwd] = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", label, ahead, behind, repo, top, st: status.code === 0 ? parseStatus(status.stdout) : null };
       this.jiraUrl = (await readTextFile(`${home()}/.jira_url`).catch(() => null))?.trim().replace(/\/+$/, "") || null;
       this.watch(repo, cx);
     } catch {
@@ -630,11 +643,11 @@ export default class Sidebar extends View {
     // A detached HEAD has no branch to name: its line is only the status, and only when there is one.
     const detached = g?.branch === "(detached)";
     const marks = g?.st ? statusMarks(g.st) : "";
-    const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks)) && !folded;
+    const gitLine = Boolean(g?.branch) && (!detached || Boolean(marks) || Boolean(g.label)) && !folded;
     const mrEntry = g ? this.mrs[g.top] : null;
     const mr = !folded && g && mrEntry?.branch === g.branch ? mrEntry.mr : null;
     const mrStyle = mr ? mrLook(mr.status) : null;
-    // The Jira key in the branch name (feature/ZLPRODEV-3349-...), if it has one.
+    // The Jira key in the branch name (feature/TICKET-1234-...), if it has one.
     const jira = this.jiraUrl && g && !folded && !detached ? JIRA_KEY.exec(g.branch)?.[0] : null;
     const db = g && !folded ? this.dbs[g.top] : null;
     const header = h_flex().relative().h(28).gap(9).items_center()
@@ -669,7 +682,8 @@ export default class Sidebar extends View {
           .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip("Branch")
             .when(!detached, (b) => b
               .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
-              .child(div().min_w(0).truncate().child(g.branch))))
+              .child(div().min_w(0).truncate().child(g.branch)))
+            .when(detached && Boolean(g.label), (b) => b.child(div().min_w(0).truncate().child(g.label))))
           .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))))
       // The branch's Jira ticket: click opens it.
       .when(Boolean(jira), (el) => el.child(
