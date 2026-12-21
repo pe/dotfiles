@@ -140,8 +140,8 @@ const kilo = (n) => `${Math.round(n / 1000)}k`;
 
 // A row's effort (unless medium) and context used, small and dim; context turns yellow from 50%, red from 80%.
 const usageChips = (t, id, effort, used, tip, ml = 0) => [
-  effort && div().flex_none().ml(ml).text_size(11).text_color(t.muted).child(effort),
-  used != null && div().id(id).flex_none().ml(ml).text_size(11).text_color(used >= 80 ? t.ansi1 : used >= 50 ? t.ansi3 : t.dim)
+  effort && div().flex_none().ml(ml).text_size(13).text_color(t.foreground).child(effort),
+  used != null && div().id(id).flex_none().ml(ml).text_size(11).text_color(used >= 80 ? t.ansi1 : used >= 50 ? t.ansi3 : t.foreground)
     .tooltip(tip).child(`${used}%`),
 ].filter(Boolean);
 
@@ -197,7 +197,7 @@ const LINE_UNDER_ICON = 7.25; // from the tab icon cell edge to the left edge of
 // The 16px cell an icon sits in.
 const iconCell = (icon) => h_flex().w(16).flex_none().justify_center().child(icon);
 // A space's info lines: indented, dim, small, hanging from a thin guide line. The line is each row's left border, so the rows join up.
-const infoRow = (t) => h_flex().h(17).ml(GUIDE_X).pl(INFO_X - GUIDE_X - 1.5).border_l(1.5).border_color(t.input).gap(8).items_center().text_size(11).text_color(t.dim);
+const infoRow = (t) => h_flex().h(20).ml(GUIDE_X).pl(INFO_X - GUIDE_X - 1.5).border_l(1.5).border_color(t.input).gap(8).items_center().text_size(13).text_color(t.foreground);
 
 export default class Sidebar extends View {
   init(_props, cx) {
@@ -402,7 +402,7 @@ export default class Sidebar extends View {
       .pr(8)
       .items_center()
       .rounded(10)
-      .text_size(12.5)
+      .text_size(13)
       .children(lines.map((l) => div().w(9).h(26).mr(4).flex_none()
         .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))))
       .child(svg(kind.icon).size(13).mr(7).flex_none().text_color(t.dim))
@@ -561,26 +561,10 @@ export default class Sidebar extends View {
     });
   }
 
-  // Only what's unusual, after the name: the repo, when the name doesn't already say it.
-  // The branch and the status are on the space's own second line.
-  gitTail(g, name, t) {
-    const same = (a) => a.toLowerCase() === name.toLowerCase();
-    const at = same(g.name) ? "" : g.name;
-    return h_flex()
-      .flex_auto()
-      .min_w(at ? SIDE_MIN : 0)
-      .gap(5)
-      .justify_end()
-      .items_center()
-      .text_size(11.5)
-      .text_color(t.dim)
-      .when(Boolean(at), (el) => el.child(div().min_w(0).truncate().child(at)));
-  }
-
   // A small control on a row (add, fold), its press kept from the row's own.
   control(t, id, child, action) {
-    return div().id(id).h(18).px(3).gap(3).flex().flex_none().items_center().rounded(4)
-      .text_size(11).text_color(t.dim).cursor_pointer()
+    return div().id(id).h(20).px(3).gap(3).flex().flex_none().items_center().rounded(4)
+      .text_size(12).font_semibold().text_color(t.dim).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); action(cx); })
       .child(child);
@@ -634,9 +618,6 @@ export default class Sidebar extends View {
   }
 
   spaceRow({ w, g }, t) {
-    const color = (shared("space.colors") ?? {})[w.id] ?? "ansi6";
-    // The space's mark is a dot in its color, as in Herdr's own list with space marks set to "color": the theme's color.
-    const fill = color.startsWith("#") ? color : (t[color] ?? t.ansi6);
     const folded = this.folded.has(w.id);
     const servers = folded ? [] : this.liberty[g?.top] ?? [];
     const hot = this.hovered === w.id;
@@ -651,12 +632,11 @@ export default class Sidebar extends View {
     const jira = this.jiraUrl && g && !folded && !detached ? JIRA_KEY.exec(g.branch)?.[0] : null;
     const db = g && !folded ? this.dbs[g.top] : null;
     const header = h_flex().relative().h(28).gap(9).items_center()
-      .child(h_flex().w(18).flex_none().items_center().justify_center().child(div().size(14).rounded(4).bg(fill)))
-      .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).font_semibold().text_color(t.dim).child(w.name))
-      .child(g ? this.gitTail(g, w.name, t) : div().flex_1())
+      .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12).font_semibold().text_color(t.dim).child(g && g.name.toLowerCase() !== w.name.toLowerCase() ? `${w.name} (${g.name})` : w.name))
+      .child(div().flex_1())
       .when(folded && w.status && w.status !== "idle", (el) => el.child(status(t, w.status)))
       .when(hot || folded, (el) => el.child(this.control(t, `space-fold-${w.id}`,
-        svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(15), (cx) => this.fold(w.id, cx))));
+        svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(20), (cx) => this.fold(w.id, cx))));
     // A click on the plain info rows (branch, DB) is not a click on the space: it must not select or fold it.
     const keep = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => cx.stop_propagation());
     return v_flex()
@@ -703,13 +683,13 @@ export default class Sidebar extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(mr.url); })
           .child(iconCell(svg("mods/pe-sidebar/gitlab.svg").size(11).flex_none()))
           .child(div().min_w(0).truncate().child(`!${mr.iid}${mr.draft ? " draft" : ""}`))
-          .when(Boolean(mr.status), (r) => r.child(div().id(`pipeline-${w.id}`).flex_none().text_color(t[mrStyle.color])
+          .when(Boolean(mr.status), (r) => r.child(div().id(`pipeline-${w.id}`).flex_none()
             .tooltip(`Open pipeline ${mr.pipelineUrl ?? mr.url}`)
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(mr.pipelineUrl ?? mr.url); })
             .child(`${mrStyle.mark} ${mr.status}`)))
-          .when(mr.conflicts, (r) => r.child(div().flex_none().text_color(t.ansi1).child("conflicts")))
-          .when(mr.unresolved > 0, (r) => r.child(h_flex().flex_none().gap(4).items_center().text_color(t.ansi3).child(String(mr.unresolved)).child(svg("mods/pe-sidebar/comment.svg").size(11).flex_none().text_color(t.ansi3))))))
+          .when(mr.conflicts, (r) => r.child(div().flex_none().child("conflicts")))
+          .when(mr.unresolved > 0, (r) => r.child(h_flex().flex_none().gap(4).items_center().child(String(mr.unresolved)).child(svg("mods/pe-sidebar/comment.svg").size(11).flex_none())))))
       // The checkout's branch database: its name, nothing to click.
       .when(Boolean(db), (el) => el.child(
         keep(infoRow(t).id(`db-${w.id}`))
@@ -777,10 +757,10 @@ export default class Sidebar extends View {
         .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: tab.id, space: w.id } } }))
         .child(h_flex().h(32).pl(indent).pr(8).gap(8).items_center()
           .child(iconCell(tabIcon(lead?.program, sudo, t)))
-          .child(div().id(`tab-title-${tab.id}`).flex_1().min_w(0).truncate().text_color(idle ? t.muted : t.foreground).when(on && !showing, (el) => el.font_semibold()).tooltip(full).child(name))
+          .child(div().id(`tab-title-${tab.id}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(full).child(name))
           .children(usageChips(t, `ctx-${tab.id}`, effort, used, "Context used"))
           .when(count > 0 && (hot || !open), (el) => el.child(this.control(t, `fold-${tab.id}`,
-            h_flex().gap(3).items_center().child(svg(`${ICONS}/chevron-${open ? "down" : "right"}.svg`).size(15)).when(!open, (el) => el.child(String(count))),
+            svg(`${ICONS}/chevron-${open ? "down" : "right"}.svg`).size(20),
             (cx) => this.fold(foldKey, cx))))
           .child(status(t, tabMark(this.track, tab))));
       if (!open) return [row];
@@ -798,7 +778,7 @@ export default class Sidebar extends View {
           .pr(8)
           .items_center()
           .rounded(10)
-          .text_size(12.5)
+          .text_size(13)
           .cursor_pointer()
           .when(shownHere, (el) => el.bg(selFill))
           .on_click(() => {
@@ -811,7 +791,7 @@ export default class Sidebar extends View {
           .children(s.lines.map((l) => div().w(9).h(28).mr(4).flex_none()
             .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))))
           .when(Boolean(kp), (el) => el.child(div().mr(7).child(kp)))
-          .child(div().id(`sub-title-${k.address}`).flex_1().min_w(0).truncate().text_color(shownHere ? t.foreground : t.muted).when(shownHere, (el) => el.font_semibold()).tooltip(kidTitle(k)).child(kidTitle(k)))
+          .child(div().id(`sub-title-${k.address}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(kidTitle(k)).child(kidTitle(k)))
           .child(div().ml(8).child(status(t, kidStatus(k, listed))));
       });
       return [row, ...subs, ...work.map((x, i) => { ctx.index += 1; return this.workRow(t, x, [i === work.length - 1 ? "└" : "├"]); })];

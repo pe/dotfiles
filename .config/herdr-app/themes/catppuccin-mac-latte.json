@@ -22,9 +22,12 @@
     "#6c6f85"
   ],
   "colors": {
-    "chrome": "#ffffff",
-    "foreground": "#262626",
-    "muted": "#4d4d4d",
-    "selected": "#dbe6fd"
+    "chrome": "#ececed",
+    "foreground": "#1d1d1f",
+    "muted": "#3c3c43",
+    "selected": "#d9d9db",
+    "hover": "#e2e2e4",
+    "dim": "#8a8a8e",
+    "input": "#d4d4d6"
   }
 }

@@ -22,7 +22,12 @@
     "#a6adc8"
   ],
   "colors": {
-    "chrome": "#1e1e1e",
-    "selected": "#2f3641"
+    "chrome": "#2b2c2f",
+    "selected": "#48494c",
+    "hover": "#38393c",
+    "foreground": "#ffffff",
+    "muted": "#d8d8da",
+    "dim": "#8e8e93",
+    "input": "#48494c"
   }
 }
