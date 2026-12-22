@@ -187,17 +187,12 @@ function duration(ms) {
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-// Where things start, in px. Rows have PAD at their sides. A space's info lines (branch, MR, DB, ports) hang from
-// a guide line under its mark; the text starts INFO_X from the row edge either way. Tabs start at TAB_X.
+// Where things start, in px. Rows have PAD at their sides. A space's info line starts at its name. Tabs start at TAB_X.
 const PAD = 8;
-const INFO_X = 20.5;
-const GUIDE_X = 8; // left edge of the guide line: centred under a space's mark
 const TAB_X = 9;
 const LINE_UNDER_ICON = 7.25; // from the tab icon cell edge to the left edge of a 1.5px line centred under a 16px cell
 // The 16px cell an icon sits in.
 const iconCell = (icon) => h_flex().w(16).flex_none().justify_center().child(icon);
-// A space's info lines: indented, dim, small, hanging from a thin guide line. The line is each row's left border, so the rows join up.
-const infoRow = (t) => h_flex().h(20).ml(GUIDE_X).pl(INFO_X - GUIDE_X - 1.5).border_l(1.5).border_color(t.input).gap(8).items_center().text_size(13).text_color(t.foreground);
 
 export default class Sidebar extends View {
   init(_props, cx) {
@@ -639,6 +634,50 @@ export default class Sidebar extends View {
         svg(`${ICONS}/chevron-${folded ? "right" : "down"}.svg`).size(20), (cx) => this.fold(w.id, cx))));
     // A click on the plain info rows (branch, DB) is not a click on the space: it must not select or fold it.
     const keep = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => cx.stop_propagation());
+    // The info as elements of one line: an icon and its text each. An element too long for the line is cut short.
+    const glyph = (icon) => svg(icon).size(11).flex_none();
+    const text = (s) => div().min_w(0).truncate().child(s);
+    const part = (id) => h_flex().id(id).min_w(0).gap(5).items_center();
+    const link = (el, url) => el.cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(url); });
+    const parts = [];
+    if (gitLine && (!detached || g.label)) {
+      parts.push(part(`branch-${w.id}`).tooltip("Branch")
+        .child(glyph("mods/pe-sidebar/branch.svg")).child(text(detached ? g.label : g.branch)));
+    }
+    if (gitLine && marks) {
+      parts.push(part(`git-${w.id}`).tooltip("Git status")
+        .child(text(marks)));
+    }
+    if (jira) {
+      parts.push(link(part(`jira-${w.id}`).tooltip(`Open ${this.jiraUrl}/browse/${jira}`), `${this.jiraUrl}/browse/${jira}`)
+        .child(glyph("mods/pe-sidebar/jira.svg")).child(text(jira)));
+    }
+    if (mr) {
+      parts.push(link(part(`mr-${w.id}`)
+        .tooltip(`Open merge request !${mr.iid}${mr.draft ? " (draft)" : ""}: ${mr.url}`), mr.url)
+        .child(glyph("mods/pe-sidebar/gitlab.svg"))
+        .child(text(`!${mr.iid}`))
+        .when(mr.conflicts, (r) => r.child(div().id(`conflicts-${w.id}`).flex_none().tooltip("Has conflicts with the target branch").text_color(t.ansi1).child(glyph("mods/pe-sidebar/conflict.svg"))))
+        .when(mr.unresolved > 0, (r) => r.child(h_flex().id(`threads-${w.id}`).flex_none().gap(4).items_center().text_color(t.ansi3)
+          .tooltip(`${mr.unresolved} unresolved ${mr.unresolved === 1 ? "thread" : "threads"}`).child(String(mr.unresolved)).child(glyph("mods/pe-sidebar/comment.svg"))))
+        // Last: its link target is the pipeline's, not the MR's.
+        .when(Boolean(mr.status), (r) => r.child(link(div().id(`pipeline-${w.id}`).flex_none().text_color(t[mrStyle.color])
+          .tooltip(`Pipeline ${mr.status}: open ${mr.pipelineUrl ?? mr.url}`), mr.pipelineUrl ?? mr.url)
+          .child(mrStyle.mark))));
+    }
+    if (db) {
+      parts.push(part(`db-${w.id}`).tooltip("Branch database")
+        .child(glyph("mods/pe-sidebar/db.svg")).child(text(db)));
+    }
+    for (const p of servers) {
+      parts.push(link(part(`liberty-${w.id}-${p.port}`).tooltip(`Open ${p.url}`), p.url)
+        .child(glyph("mods/pe-sidebar/globe.svg")).child(text(String(p.port))));
+    }
+    const info = parts.length === 0 ? null : keep(h_flex().id(`info-${w.id}`).flex_wrap().gap_x(12).gap_y(0)
+      .text_size(13).text_color(t.dim))
+      .children(parts.map((p) => h_flex().min_w(0).max_w_full().h(20).items_center().child(p)));
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -655,56 +694,8 @@ export default class Sidebar extends View {
       .on_click((_e, cx) => this.fold(w.id, cx))
       .on_mouse_down("right", () => openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } }))
       .child(header)
-      // Under the name: its git (branch, status on the right), aligned with the name.
-      .when(gitLine || servers.length > 0 || Boolean(mr) || Boolean(db) || Boolean(jira), (el) => el.pb(4))
-      .when(gitLine, (el) => el.child(
-        keep(infoRow(t).id(`info-branch-${w.id}`))
-          .child(h_flex().id(`branch-${w.id}`).flex_1().min_w(0).gap(8).items_center().tooltip("Branch")
-            .when(!detached, (b) => b
-              .child(iconCell(svg(`${ICONS}/branch.svg`).size(11).flex_none()))
-              .child(div().min_w(0).truncate().child(g.branch)))
-            .when(detached && Boolean(g.label), (b) => b.child(div().min_w(0).truncate().child(g.label))))
-          .when(Boolean(marks), (m) => m.child(div().id(`git-${w.id}`).flex_none().tooltip("Git status").child(marks)))))
-      // The branch's Jira ticket: click opens it.
-      .when(Boolean(jira), (el) => el.child(
-        infoRow(t).id(`jira-${w.id}`)
-          .tooltip(`Open ${this.jiraUrl}/browse/${jira}`)
-          .cursor_pointer()
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(`${this.jiraUrl}/browse/${jira}`); })
-          .child(iconCell(svg("mods/pe-sidebar/jira.svg").size(11).flex_none()))
-          .child(div().min_w(0).truncate().child(jira))))
-      // The branch's open MR: its number and its pipeline's status; click opens it in GitLab.
-      .when(Boolean(mr), (el) => el.child(
-        infoRow(t).id(`mr-${w.id}`)
-          .tooltip([`Open ${mr.url}`, mr.status && `${mrStyle.mark} ${mr.status}`, mr.conflicts && "has conflicts", mr.unresolved > 0 && `${mr.unresolved} unresolved threads`].filter(Boolean).join(", "))
-          .cursor_pointer()
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(mr.url); })
-          .child(iconCell(svg("mods/pe-sidebar/gitlab.svg").size(11).flex_none()))
-          .child(div().min_w(0).truncate().child(`!${mr.iid}${mr.draft ? " draft" : ""}`))
-          .when(Boolean(mr.status), (r) => r.child(div().id(`pipeline-${w.id}`).flex_none()
-            .tooltip(`Open pipeline ${mr.pipelineUrl ?? mr.url}`)
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(mr.pipelineUrl ?? mr.url); })
-            .child(`${mrStyle.mark} ${mr.status}`)))
-          .when(mr.conflicts, (r) => r.child(div().flex_none().child("conflicts")))
-          .when(mr.unresolved > 0, (r) => r.child(h_flex().flex_none().gap(4).items_center().child(String(mr.unresolved)).child(svg("mods/pe-sidebar/comment.svg").size(11).flex_none())))))
-      // The checkout's branch database: its name, nothing to click.
-      .when(Boolean(db), (el) => el.child(
-        keep(infoRow(t).id(`db-${w.id}`))
-          .tooltip("Branch database")
-          .child(iconCell(svg("mods/pe-sidebar/db.svg").size(11).flex_none()))
-          .child(div().min_w(0).truncate().child(db))))
-      // One line per running Liberty of this checkout: its port; click opens the SPA.
-      .when(servers.length > 0, (el) => el.child(
-        v_flex().children(servers.map((p) => infoRow(t).id(`liberty-${w.id}-${p.port}`)
-          .tooltip(`Open ${p.url}`)
-          .cursor_pointer()
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { cx.stop_propagation(); cx.open_url(p.url); })
-          .child(iconCell(svg("mods/pe-sidebar/globe.svg").size(11).flex_none()))
-          .child(div().min_w(0).truncate().child(String(p.port)))))));
+      // Under the name: its info (branch, git status, ticket, MR, database, ports) as one line that wraps.
+      .when(info !== null, (el) => el.pb(4).child(info));
   }
 
   // One row per tab, named after its agent or program, with its sub-agents under it.
