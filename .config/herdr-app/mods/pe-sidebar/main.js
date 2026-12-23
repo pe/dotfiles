@@ -9,7 +9,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking, home, readTextFile, nextCommand } from "herdr";
+import { machines, spaces, panes, agents, terminals, focused, run, openOverlay, exec, hc, appHome, theme, shared, setShared, setAgentOrder, setWindowTitle, watchFolder, window, checking, home, readTextFile, nextCommand } from "herdr";
 
 import { scanLiberty } from "./liberty.js";
 import { scanDb } from "./db.js";
@@ -218,6 +218,15 @@ export default class Sidebar extends View {
     this.mrs = {}; // git toplevel -> { branch, sig, since, at, mr, failed }: the branch's open MR (mr.js), mr null: none
     this.jiraUrl = null; // from ~/.jira_url (untracked), read with each branch lookup (check); without it no Jira line
     if (checking()) return;
+    // On launch with nothing restored, open a space in ~ (once per app run: closing every space later stays closed).
+    if (!globalThis.__homeSpaceDone) {
+      globalThis.__homeSpaceDone = true;
+      cx.spawn(async (cx) => {
+        // Wait (max ~10 s) for the saved spaces to load.
+        for (let i = 0; i < 20 && machines().find((m) => m.name === null)?.layout === "loading"; i++) await cx.sleep(500);
+        if (spaces().length === 0) run("space.new", { folder: home() });
+      });
+    }
     // cmd-o (keys.json, layout:pe): open one of the repo's checkouts as a space.
     cx.spawn(async (cx) => {
       for (;;) {
